@@ -25,9 +25,14 @@ Settings, all read from the environment:
 | `ANTHROPIC_API_KEY` | The key for Anthropic's Messages API |
 | `PUBLIC_URL` | The address the product is served at, for links in invitation emails |
 
+Room voice (live voice at private tables) travels through the server on the same port, as a WebSocket at `/voice`,
+so it works behind any proxy that passes WebSocket traffic, with no other setting. It needs a browser with WebCodecs'
+Opus encoder, such as a recent Chrome, Edge, Firefox or Safari, and a secure page (`https://`, or `localhost`)
+for the microphone.
+
 To test it: `DATABASE_URL=postgresql://... pnpm test:all` (`pnpm test:unit` for the unit tests only, which need no
 database). The integration and browser tests each make their own new schema in that database. The browser tests need
-Playwright's Chromium (`pnpm exec playwright install chromium`).
+Playwright's Chromium (`pnpm exec playwright install chromium`); they use its full build, with fake microphones.
 
 ## Code
 
@@ -39,8 +44,9 @@ Playwright's Chromium (`pnpm exec playwright install chromium`).
   (`tables.ts`); built-in bots (`bot.ts`); AI players, the model interface, the fake models and the adapter for
   Anthropic's Messages API (`ai.ts`); the state message (`view.ts`); the store interface with its in-memory store
   (`store.ts`) and its Postgres store (`pgstore.ts`, migrations in `db.ts`); accounts and email codes
-  (`accounts.ts`, `passwords.ts`, `mail.ts`, `turnstile.ts`); private tables and invitations (`lobby.ts`); and
-  ratings (`ratings.ts`).
+  (`accounts.ts`, `passwords.ts`, `mail.ts`, `turnstile.ts`); private tables and invitations (`lobby.ts`);
+  ratings (`ratings.ts`); and the room voice relay (`voice.ts`).
 - `src/web/`: the web app: the home page, sign-up, sign-in and password reset pages, the private table's page, the
-  table page and the About page, in English and Chinese.
+  table page and the About page, in English and Chinese; room voice in the browser (`lib/voice.ts`,
+  `lib/voiceCore.ts`, `VoiceControls.tsx`).
 - `tests/unit`, `tests/integration`, `tests/e2e`: the product's tests.

@@ -291,3 +291,22 @@ Decisions made while building, newest last. For each: the date, the decision, an
 - **A group 2 page test changed.** The test of the home page's "Create private table" expected the body
   `{"private":true}`; with R54 the box is checked at first, so the test now unchecks "Room voice" and expects
   `{"private":true,"roomVoice":false}`.
+
+## 2026-12-11: Room voice, the browser tests
+
+- **Chromium's full build.** The browser tests now run Playwright's `chromium` channel (Chromium's full build in its
+  new headless mode) instead of the headless shell, because the headless shell has no `getUserMedia`. Every group 1
+  and group 2 browser test passes on it unchanged.
+- **Fake microphones.** Chromium starts with `--use-fake-device-for-media-stream` and
+  `--use-file-for-fake-audio-capture`, reading a sound file that `playwright.config.ts` writes to the temporary
+  folder: 1.5 seconds of a voice-like buzz, then 1.5 seconds of silence, looped. So each page both speaks and is
+  silent, and the test sees the silence gate at work. Every browser context may use the microphone
+  (`permissions: ["microphone"]`), so group 2's test of a private table, now with room voice on at first, runs as
+  before; the test of a refusal makes a context without that leave.
+- **What the test checks.** The page counts its voice in `window.__roomVoice`: packets and bytes sent, frames the
+  gate kept back, and per seat the packets received, the samples played and their loudest sample; `outputPeak()` reads
+  the loudest sample at the speakers after the room volume. The browser test seats two people on the private table's
+  page, and checks that each one's voice is received, decoded and played at the other's page and never at their own,
+  that a page sends at most 32 kbit/s and nothing in the silences, that Mute stops a person's voice at the other page
+  while they still hear, that unmuting brings it back, that volume 0 sends nothing to the speakers, and that muting
+  and the volume carry over to the table page, where the voice goes on.
