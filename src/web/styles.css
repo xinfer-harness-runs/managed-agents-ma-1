@@ -77,6 +77,10 @@ button {
   border: 1px solid #ccc;
 }
 
+.controls button {
+  width: 96px;
+}
+
 .home-form button,
 .controls button {
   padding: 8px 18px;
@@ -219,6 +223,10 @@ button {
 
 .seat.active {
   border-color: #ffe08a;
+}
+
+.seat-name::first-letter {
+  text-transform: uppercase;
 }
 
 .seat-name {
@@ -428,12 +436,37 @@ button {
   }
 
   .topbar {
-    gap: 6px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: 20px 20px;
+    column-gap: 6px;
+    row-gap: 2px;
+    align-items: center;
     font-size: 12px;
   }
 
+  .brand {
+    display: none;
+  }
+
+  .timer {
+    grid-row: 1 / span 2;
+    grid-column: 1;
+    height: 26px;
+    line-height: 26px;
+  }
+
   .turn {
-    min-width: 6.5em;
+    grid-row: 1;
+    grid-column: 2;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .levels {
+    grid-row: 2;
+    grid-column: 2;
   }
 
   .board {

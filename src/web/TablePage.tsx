@@ -219,7 +219,7 @@ export function TablePage({ tableId }: { tableId: string }) {
   const canPass = myTurn && state.phase === "play" && state.trick.top !== null;
 
   return (
-    <main className="table-page">
+    <main className="table-page" data-version={state.version}>
       <header className="topbar">
         <a className="brand" href="/">
           {t(lang, "title")}
