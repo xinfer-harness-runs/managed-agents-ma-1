@@ -11,6 +11,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { HttpError, badRequest, bearer, readJson, sendJson } from "./http.js";
 import { AccountService } from "./accounts.js";
 import { Lobby } from "./lobby.js";
+import { makeModel } from "./ai.js";
 import { TestMailer, makeMailer, type EmailSettings } from "./mail.js";
 import type { TurnstileSettings } from "./turnstile.js";
 import type { User } from "./store.js";
@@ -39,6 +40,10 @@ export interface ServerOptions {
   clock?: () => number;
   /** The address the product is served at, for links in emails (`PUBLIC_URL`). */
   publicUrl?: string;
+  /** `AI_MODEL`: the model AI players use (R40, R41); `fake` when missing. */
+  aiModel?: string;
+  /** `ANTHROPIC_API_KEY`, for the adapter for Anthropic's Messages API. */
+  anthropicApiKey?: string;
 }
 
 export interface RunningServer {
@@ -140,7 +145,10 @@ function parseTestTable(body: Record<string, unknown>): CreateTable {
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const store = opts.databaseUrl ? await PgStore.open(opts.databaseUrl) : new MemoryStore();
-  const tables = new TableService(store);
+  const tables = new TableService(store, {
+    aiModel: opts.aiModel,
+    models: (name) => makeModel(name, { apiKey: opts.anthropicApiKey }),
+  });
   const mailer = opts.email ? makeMailer(opts.email) : null;
   const accounts = new AccountService(store, { mailer, turnstile: opts.turnstile ?? null, clock: opts.clock ?? Date.now });
   const ok = { status: 200, body: { ok: true } };

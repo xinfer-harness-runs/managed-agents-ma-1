@@ -12,6 +12,8 @@ const server = await startServer({
   webDir: path.resolve(here, "../web"),
   databaseUrl: env.DATABASE_URL || undefined,
   publicUrl: env.PUBLIC_URL || undefined,
+  aiModel: env.AI_MODEL || undefined,
+  anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
   email: provider ? { provider, smtpUrl: env.SMTP_URL, from: env.EMAIL_FROM } : undefined,
   turnstile:
     env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY

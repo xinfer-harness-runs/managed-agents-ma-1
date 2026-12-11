@@ -4,6 +4,14 @@ import { act, clockActions, dealHand, newMatch, pendingSeats, type Action, type 
 import type { LobbyInfo, MatchSeat, SeatKind, Store, TableRecord } from "./store.js";
 import { stateFor } from "./view.js";
 import { BotConn } from "./bot.js";
+import { AiConn, makeModel, type ModelPlayer } from "./ai.js";
+
+export interface TableServiceOptions {
+  /** `AI_MODEL`: the model of AI players at tables that name none (R40). */
+  aiModel?: string;
+  /** Makes the model player for a model's name. */
+  models?: (name: string) => ModelPlayer;
+}
 
 /** One connection to a seat: a WebSocket, or a bot in the server. */
 export interface Conn {
@@ -79,7 +87,21 @@ const newToken = () => randomBytes(24).toString("base64url");
 export class TableService {
   private runtimes = new Map<string, Runtime>();
 
-  constructor(private store: Store) {}
+  private models = new Map<string, ModelPlayer>();
+
+  constructor(
+    private store: Store,
+    private opts: TableServiceOptions = {},
+  ) {}
+
+  private model(name: string): ModelPlayer {
+    let m = this.models.get(name);
+    if (!m) {
+      m = this.opts.models ? this.opts.models(name) : makeModel(name);
+      this.models.set(name, m);
+    }
+    return m;
+  }
 
   newSeatToken() {
     return newToken();
@@ -215,14 +237,16 @@ export class TableService {
     }
   }
 
-  /** Built-in bots sit in the bot seats. Group 1 plays AI player seats with the same bots. */
+  /** Built-in bots sit in the bot seats, and AI players in the model seats. */
   private seatBots(rt: Runtime) {
-    const { botDelayMs, clockSeconds } = rt.rec.settings;
+    const { botDelayMs, clockSeconds, aiModel } = rt.rec.settings;
     const delay = Math.min(botDelayMs, (clockSeconds * 1000) / 2);
     rt.rec.seats.forEach((s, seat) => {
       if ((s.kind !== "bot" && s.kind !== "model") || rt.bots.has(seat)) return;
       rt.bots.add(seat);
-      const bot = new BotConn(delay, (conn, raw) => void this.receive(conn, raw));
+      const deliver = (conn: Conn, raw: string) => void this.receive(conn, raw);
+      const bot =
+        s.kind === "bot" ? new BotConn(delay, deliver) : new AiConn(this.model(aiModel ?? this.opts.aiModel ?? "fake"), delay, deliver);
       this.attach(rt, seat, bot);
     });
   }
@@ -328,7 +352,7 @@ export class TableService {
     for (const rt of this.runtimes.values()) {
       clearTimeout(rt.clockTimer);
       clearTimeout(rt.dealTimer);
-      for (const conn of rt.conns.keys()) if (conn instanceof BotConn) conn.stop();
+      for (const conn of rt.conns.keys()) if (conn instanceof BotConn || conn instanceof AiConn) conn.stop();
     }
   }
 }

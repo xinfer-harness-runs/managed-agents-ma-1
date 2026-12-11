@@ -163,3 +163,22 @@ Decisions made while building, newest last. For each: the date, the decision, an
   while the match plays.
 - **Table and match ids** are random (`t` or `m` and 12 hex digits) instead of group 1's counter, so a restarted
   server can't make an id that already exists.
+
+## 2026-12-11: Group 2, AI players
+
+- **One interface.** A model player has one method, `decide(state, signal)`, which answers with a message of the seat
+  protocol. An AI player is a seat connection inside the server, like a built-in bot: it reads the same state messages
+  and sends the same messages back (R11). Each model name gets one model player per server.
+- **`AI_MODEL` unset** means `fake`, so a table with AI players works on a machine without a model.
+- **`fake`** answers with Hint's play (pass when following and Hint finds nothing), and in the tribute phases the first
+  card that may go. **`fake-illegal`** answers with two cards that make no combination (or no cards, when every pair
+  of cards makes one), and in the tribute phases a card that may not go when there is one.
+- **Late and illegal answers (R42).** An AI player gives its model 80% of the time left on the turn clock, less 200 ms.
+  When the answer is late or isn't a message, or when the server refuses it, the AI player sends the fallback at once:
+  a pass when following, its lowest single card by R2.1 when leading, the card R7.3 picks, or the lowest card R7.5
+  allows. So the server's turn clock never has to act for an AI player, and the table never waits for one. Like a
+  bot, an AI player waits `botDelayMs` (at most half the turn clock) before it acts.
+- **The adapter for Anthropic's Messages API** posts to `/v1/messages` with `x-api-key` and
+  `anthropic-version: 2023-06-01`. The system prompt explains the rules in short; the user message gives the hand,
+  the trick, the cards left and, in the play phase, up to 40 legal answers as JSON. The first JSON object with a
+  `type` in the answer's text is the move. Without `ANTHROPIC_API_KEY` each call fails, so the fallback plays.
