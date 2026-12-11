@@ -1,11 +1,23 @@
 import type pg from "pg";
 import { migrate, openPool } from "./db.js";
-import type { TableRecord, TableStore } from "./store.js";
+import { newUserId, type NewUser, type Store, type TableRecord, type User } from "./store.js";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toUser(r: any): User {
+  return {
+    id: r.id,
+    email: r.email,
+    passwordHash: r.password_hash,
+    displayName: r.display_name,
+    rating: r.rating,
+    confirmed: r.confirmed,
+  };
+}
 
 const isLive = (t: TableRecord) => t.game.phase !== "matchOver";
 
 /** Group 2's store: everything in Postgres, at DATABASE_URL (R14, R33). */
-export class PgStore implements TableStore {
+export class PgStore implements Store {
   private constructor(readonly pool: pg.Pool) {}
 
   static async open(url: string): Promise<PgStore> {
@@ -53,5 +65,63 @@ export class PgStore implements TableStore {
   async live(): Promise<TableRecord[]> {
     const { rows } = await this.pool.query("SELECT data FROM tables WHERE live");
     return rows.map((r) => r.data as TableRecord);
+  }
+
+  async createUser(u: NewUser): Promise<User | null> {
+    const { rows } = await this.pool.query(
+      `INSERT INTO users (id, email, password_hash, display_name, confirmed) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash, display_name = excluded.display_name,
+         confirmed = excluded.confirmed
+       WHERE NOT users.confirmed
+       RETURNING *`,
+      [newUserId(), u.email, u.passwordHash, u.displayName, u.confirmed],
+    );
+    return rows[0] ? toUser(rows[0]) : null;
+  }
+
+  async userByEmail(email: string): Promise<User | null> {
+    const { rows } = await this.pool.query("SELECT * FROM users WHERE email = $1", [email]);
+    return rows[0] ? toUser(rows[0]) : null;
+  }
+
+  async userById(id: string): Promise<User | null> {
+    const { rows } = await this.pool.query("SELECT * FROM users WHERE id = $1", [id]);
+    return rows[0] ? toUser(rows[0]) : null;
+  }
+
+  async confirmUser(id: string): Promise<void> {
+    await this.pool.query("UPDATE users SET confirmed = true WHERE id = $1", [id]);
+  }
+
+  async setPassword(id: string, passwordHash: string): Promise<void> {
+    await this.tx(async (c) => {
+      await c.query("UPDATE users SET password_hash = $2 WHERE id = $1", [id, passwordHash]);
+      await c.query("DELETE FROM sessions WHERE user_id = $1", [id]);
+    });
+  }
+
+  async addSession(tokenHash: string, userId: string): Promise<void> {
+    await this.pool.query("INSERT INTO sessions (token_hash, user_id) VALUES ($1, $2)", [tokenHash, userId]);
+  }
+
+  async sessionUser(tokenHash: string): Promise<string | null> {
+    const { rows } = await this.pool.query("SELECT user_id FROM sessions WHERE token_hash = $1", [tokenHash]);
+    return rows[0]?.user_id ?? null;
+  }
+
+  /** Runs work in one transaction. */
+  private async tx<T>(work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const out = await work(c);
+      await c.query("COMMIT");
+      return out;
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      c.release();
+    }
   }
 }

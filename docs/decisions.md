@@ -101,3 +101,16 @@ Decisions made while building, newest last. For each: the date, the decision, an
   `pnpm start` usable on a machine without Postgres; `pnpm test:all` and every real deployment set it.
 - **Tests and Postgres.** Each integration test server gets its own new schema in the database at `DATABASE_URL`
   (through the connection's `search_path`), so tests don't see each other's tables and start from an empty database.
+
+## 2026-12-11: Group 2, accounts
+
+- **Passwords** are kept as salted scrypt hashes (Node's `crypto.scrypt`, N = 16384), which run on libuv's thread
+  pool, so 20 sign-ups at once finish well inside R45's 10 seconds without blocking the tables.
+- **Sign-in tokens** are random 32-byte strings. The server keeps only their SHA-256 hash, in Postgres, so they work
+  after a restart (R46), and a password reset deletes the account's tokens (R37). Tokens don't expire otherwise.
+- **Emails** are compared after trimming and lower-casing. A sign-up needs an address of the form `a@b.c` and a display
+  name; the display name is trimmed and cut to 24 characters, like group 1's. Both answer `400` when missing.
+- **No visitor play.** From group 2, `POST /api/bot-tables` needs a sign-in token (R30), and the seat takes the
+  account's display name; its `displayName` field is gone. Group 1's tests of that call and of the home page now sign
+  up first: R30 replaces group 1's visitor start, and visitor play is a non-goal.
+- **Unknown `/api/` addresses** answer `404` even without a sign-in token; `401` is for the calls section 4.4 lists.

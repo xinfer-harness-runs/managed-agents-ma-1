@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { GameState } from "../rules/game.js";
 
 export type SeatKind = "open" | "bot" | "model" | "user";
@@ -56,8 +57,80 @@ export interface TableStore {
   live(): Promise<TableRecord[]>;
 }
 
-/** Group 1's store: tables kept in memory, as JSON, so every read is a copy. */
-export class MemoryStore implements TableStore {
+export interface User {
+  id: string;
+  email: string;
+  passwordHash: string;
+  displayName: string;
+  rating: number;
+  confirmed: boolean;
+}
+
+export type NewUser = Omit<User, "id" | "rating">;
+
+/** Accounts and sign-ins (R30, R33). */
+export interface AccountStore {
+  /**
+   * Creates an account. The email of an unconfirmed account isn't taken: that account starts again with the new
+   * password and display name (R37). Null when a confirmed account has the email.
+   */
+  createUser(user: NewUser): Promise<User | null>;
+  userByEmail(email: string): Promise<User | null>;
+  userById(id: string): Promise<User | null>;
+  confirmUser(id: string): Promise<void>;
+  /** Sets a new password and ends every sign-in of the account (R37). */
+  setPassword(id: string, passwordHash: string): Promise<void>;
+  addSession(tokenHash: string, userId: string): Promise<void>;
+  sessionUser(tokenHash: string): Promise<string | null>;
+}
+
+export type Store = TableStore & AccountStore;
+
+const newUserId = () => "u" + randomBytes(8).toString("hex");
+export { newUserId };
+
+/** The store kept in memory, as JSON, so every read is a copy. */
+export class MemoryStore implements Store {
+  private users = new Map<string, User>();
+  private sessions = new Map<string, string>();
+
+  async createUser(u: NewUser): Promise<User | null> {
+    const old = await this.userByEmail(u.email);
+    if (old?.confirmed) return null;
+    const user: User = { ...u, id: old?.id ?? newUserId(), rating: old?.rating ?? 1500 };
+    this.users.set(user.id, user);
+    return { ...user };
+  }
+
+  async userByEmail(email: string): Promise<User | null> {
+    const u = [...this.users.values()].find((x) => x.email === email);
+    return u ? { ...u } : null;
+  }
+
+  async userById(id: string): Promise<User | null> {
+    const u = this.users.get(id);
+    return u ? { ...u } : null;
+  }
+
+  async confirmUser(id: string): Promise<void> {
+    const u = this.users.get(id);
+    if (u) u.confirmed = true;
+  }
+
+  async setPassword(id: string, passwordHash: string): Promise<void> {
+    const u = this.users.get(id);
+    if (u) u.passwordHash = passwordHash;
+    for (const [token, userId] of this.sessions) if (userId === id) this.sessions.delete(token);
+  }
+
+  async addSession(tokenHash: string, userId: string): Promise<void> {
+    this.sessions.set(tokenHash, userId);
+  }
+
+  async sessionUser(tokenHash: string): Promise<string | null> {
+    return this.sessions.get(tokenHash) ?? null;
+  }
+
   private tables = new Map<string, string>();
   private tokens = new Map<string, { tableId: string; seat: number }>();
 

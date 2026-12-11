@@ -1,6 +1,7 @@
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { start } from "./server.js";
-import { SeatClient, post } from "./client.js";
+import { SeatClient } from "./client.js";
+import { api, signUp } from "./accounts.js";
 import type { RunningServer } from "../../src/server/app.js";
 import { TableService } from "../../src/server/tables.js";
 import { MemoryStore } from "../../src/server/store.js";
@@ -11,7 +12,9 @@ describe("a table with three bots (R20)", () => {
   afterAll(() => server.close());
 
   it("starts with the person in seat 0, bots in seats 1 to 3, and deals at once", async () => {
-    const res = await post(server.url, "/api/bot-tables", { displayName: "Mei" });
+    // From group 2, a person signs in first (R30).
+    const { token } = await signUp(server.url, { displayName: "Mei" });
+    const res = await api(server.url, "POST", "/api/bot-tables", token, {});
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body).toMatchObject({ tableId: expect.any(String), matchId: expect.any(String), seat: 0, seatToken: expect.any(String) });
@@ -25,16 +28,12 @@ describe("a table with three bots (R20)", () => {
     me.close();
   });
 
-  it("keeps the display name short and gives a default", async () => {
-    const res = await post(server.url, "/api/bot-tables", { displayName: "x".repeat(200) });
-    const body = await res.json();
+  it("keeps the display name short", async () => {
+    const { token } = await signUp(server.url, { displayName: "x".repeat(200) });
+    const body = await (await api(server.url, "POST", "/api/bot-tables", token, {})).json();
     const me = await SeatClient.connect(server.url, body.seatToken);
     expect((await me.nextState()).names[0]).toHaveLength(24);
     me.close();
-    const plain = await (await post(server.url, "/api/bot-tables", {})).json();
-    const c = await SeatClient.connect(server.url, plain.seatToken);
-    expect((await c.nextState()).names[0]).toBe("You");
-    c.close();
   });
 });
 

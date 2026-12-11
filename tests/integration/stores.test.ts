@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { MemoryStore, type TableRecord, type TableStore } from "../../src/server/store.js";
+import { MemoryStore, type Store, type TableRecord } from "../../src/server/store.js";
 import { PgStore } from "../../src/server/pgstore.js";
 import { newMatch } from "../../src/rules/game.js";
 import { freshDatabaseUrl } from "./db.js";
@@ -20,13 +20,15 @@ function record(id: string, tokens: (string | null)[]): TableRecord {
   };
 }
 
-const kinds: [string, () => Promise<TableStore & { close?: () => Promise<void> }>][] = [
+type AnyStore = Store & { close?: () => Promise<void> };
+
+const kinds: [string, () => Promise<AnyStore>][] = [
   ["memory", async () => new MemoryStore()],
   ["Postgres", async () => PgStore.open(await freshDatabaseUrl())],
 ];
 
 describe.each(kinds)("the %s store keeps tables (R14)", (_name, make) => {
-  let store: TableStore & { close?: () => Promise<void> };
+  let store: AnyStore;
   beforeAll(async () => (store = await make()));
   afterAll(async () => store.close?.());
 
@@ -58,5 +60,45 @@ describe.each(kinds)("the %s store keeps tables (R14)", (_name, make) => {
     over.game.phase = "matchOver";
     await store.save(over);
     expect((await store.live()).map((t) => t.id).sort()).toEqual(["t1", "t2"]);
+  });
+});
+
+describe.each(kinds)("the %s store keeps accounts (R30, R33)", (_name, make) => {
+  let store: AnyStore;
+  beforeAll(async () => (store = await make()));
+  afterAll(async () => store.close?.());
+
+  const user = (email: string, confirmed = true) => ({ email, passwordHash: "h1", displayName: "Mei", confirmed });
+
+  it("creates accounts at 1500, found by email and by id", async () => {
+    const u = (await store.createUser(user("a@x.org")))!;
+    expect(u).toMatchObject({ email: "a@x.org", displayName: "Mei", rating: 1500, confirmed: true });
+    expect((await store.userByEmail("a@x.org"))!.id).toBe(u.id);
+    expect((await store.userById(u.id))!.email).toBe("a@x.org");
+    expect(await store.userByEmail("b@x.org")).toBeNull();
+    expect(await store.userById("nobody")).toBeNull();
+    expect(await store.createUser(user("a@x.org"))).toBeNull();
+  });
+
+  it("starts an unconfirmed account again with a new sign-up, and confirms it", async () => {
+    const first = (await store.createUser(user("c@x.org", false)))!;
+    const again = (await store.createUser({ ...user("c@x.org", false), passwordHash: "h2", displayName: "Lan" }))!;
+    expect(again.id).toBe(first.id);
+    expect(again).toMatchObject({ passwordHash: "h2", displayName: "Lan", confirmed: false });
+    await store.confirmUser(first.id);
+    expect((await store.userById(first.id))!.confirmed).toBe(true);
+    expect(await store.createUser(user("c@x.org"))).toBeNull();
+  });
+
+  it("keeps sign-ins until the password changes", async () => {
+    const u = (await store.createUser(user("d@x.org")))!;
+    await store.addSession("s1", u.id);
+    await store.addSession("s2", u.id);
+    expect(await store.sessionUser("s1")).toBe(u.id);
+    expect(await store.sessionUser("nope")).toBeNull();
+    await store.setPassword(u.id, "h9");
+    expect(await store.sessionUser("s1")).toBeNull();
+    expect(await store.sessionUser("s2")).toBeNull();
+    expect((await store.userById(u.id))!.passwordHash).toBe("h9");
   });
 });

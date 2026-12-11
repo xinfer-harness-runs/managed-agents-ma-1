@@ -14,6 +14,21 @@ export const MIGRATIONS: string[] = [
    );
    CREATE INDEX tables_tokens ON tables USING gin (tokens);
    CREATE INDEX tables_live ON tables (live) WHERE live;`,
+  `CREATE TABLE users (
+     id text PRIMARY KEY,
+     email text NOT NULL UNIQUE,
+     password_hash text NOT NULL,
+     display_name text NOT NULL,
+     rating integer NOT NULL DEFAULT 1500,
+     confirmed boolean NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT now()
+   );
+   CREATE TABLE sessions (
+     token_hash text PRIMARY KEY,
+     user_id text NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+     created_at timestamptz NOT NULL DEFAULT now()
+   );
+   CREATE INDEX sessions_user ON sessions (user_id);`,
 ];
 
 /** Any number at all; it names the lock held while the database is set up. */

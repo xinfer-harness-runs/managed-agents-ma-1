@@ -8,6 +8,18 @@ import { MemoryStore } from "./store.js";
 import { PgStore } from "./pgstore.js";
 import { TableService, type CreateTable, type Conn } from "./tables.js";
 import { WebSocketServer, type WebSocket } from "ws";
+import { HttpError, badRequest, bearer, readJson, sendJson } from "./http.js";
+import { AccountService } from "./accounts.js";
+import type { User } from "./store.js";
+
+/** One call of the HTTP interfaces under /api/. */
+interface Route {
+  method: string;
+  pattern: RegExp;
+  /** Needs a sign-in token (section 4.4). */
+  auth: boolean;
+  run(ctx: { req: http.IncomingMessage; user: User; params: string[] }): Promise<{ status: number; body: unknown }>;
+}
 
 export interface ServerOptions {
   port: number;
@@ -24,13 +36,6 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-export function sendJson(res: http.ServerResponse, status: number, body: unknown) {
-  const text = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(text) });
-  res.end(text);
-}
-
-class BadRequest extends Error {}
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -65,29 +70,14 @@ async function serveWeb(webDir: string, urlPath: string, res: http.ServerRespons
   return false;
 }
 
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  const text = Buffer.concat(chunks).toString("utf8");
-  if (!text.trim()) return {};
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    throw new BadRequest("The body isn't JSON.");
-  }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new BadRequest("The body isn't an object.");
-  return body as Record<string, unknown>;
-}
-
 function parseDeck(deck: unknown): string[] {
-  if (!Array.isArray(deck) || !isFullDeck(deck as string[])) throw new BadRequest("deck must be 108 card codes: two decks.");
+  if (!Array.isArray(deck) || !isFullDeck(deck as string[])) throw badRequest("deck must be 108 card codes: two decks.");
   return deck as string[];
 }
 
 function parseLevel(level: unknown): number {
   const rank = typeof level === "string" ? parseRank(level) : null;
-  if (rank === null) throw new BadRequest("A level is a rank from 2 to A.");
+  if (rank === null) throw badRequest("A level is a rank from 2 to A.");
   return rank;
 }
 
@@ -98,7 +88,7 @@ function isSeat(n: unknown): n is number {
 /** The body of POST /test/tables (section 4.3). */
 function parseTestTable(body: Record<string, unknown>): CreateTable {
   const seats = body.seats;
-  if (!Array.isArray(seats) || seats.length !== 4) throw new BadRequest("seats must have four entries.");
+  if (!Array.isArray(seats) || seats.length !== 4) throw badRequest("seats must have four entries.");
   const opts: CreateTable = {
     test: true,
     seats: seats.map((s) => {
@@ -106,32 +96,32 @@ function parseTestTable(body: Record<string, unknown>): CreateTable {
       if (typeof s === "object" && s !== null && typeof (s as { userId?: unknown }).userId === "string") {
         return { kind: "user" as const, userId: (s as { userId: string }).userId };
       }
-      throw new BadRequest("A seat is \"open\", \"bot\", \"model\" or {\"userId\"}.");
+      throw badRequest("A seat is \"open\", \"bot\", \"model\" or {\"userId\"}.");
     }),
   };
   if (body.levels !== undefined) {
-    if (!Array.isArray(body.levels) || body.levels.length !== 2) throw new BadRequest("levels must have two ranks.");
+    if (!Array.isArray(body.levels) || body.levels.length !== 2) throw badRequest("levels must have two ranks.");
     opts.levels = [parseLevel(body.levels[0]), parseLevel(body.levels[1])];
   }
   if (body.levelTeam !== undefined) {
-    if (body.levelTeam !== 0 && body.levelTeam !== 1) throw new BadRequest("levelTeam is 0 or 1.");
+    if (body.levelTeam !== 0 && body.levelTeam !== 1) throw badRequest("levelTeam is 0 or 1.");
     opts.levelTeam = body.levelTeam;
   }
   if (body.deck !== undefined) opts.deck = parseDeck(body.deck);
   if (body.firstLeader !== undefined) {
-    if (!isSeat(body.firstLeader)) throw new BadRequest("firstLeader is a seat from 0 to 3.");
+    if (!isSeat(body.firstLeader)) throw badRequest("firstLeader is a seat from 0 to 3.");
     opts.firstLeader = body.firstLeader;
   }
   if (body.clockSeconds !== undefined) {
-    if (typeof body.clockSeconds !== "number" || !(body.clockSeconds > 0)) throw new BadRequest("clockSeconds must be positive.");
+    if (typeof body.clockSeconds !== "number" || !(body.clockSeconds > 0)) throw badRequest("clockSeconds must be positive.");
     opts.clockSeconds = body.clockSeconds;
   }
   if (body.botDelayMs !== undefined) {
-    if (typeof body.botDelayMs !== "number" || body.botDelayMs < 0) throw new BadRequest("botDelayMs must be 0 or more.");
+    if (typeof body.botDelayMs !== "number" || body.botDelayMs < 0) throw badRequest("botDelayMs must be 0 or more.");
     opts.botDelayMs = body.botDelayMs;
   }
   if (body.aiModel !== undefined) {
-    if (typeof body.aiModel !== "string") throw new BadRequest("aiModel must be a string.");
+    if (typeof body.aiModel !== "string") throw badRequest("aiModel must be a string.");
     opts.aiModel = body.aiModel;
   }
   return opts;
@@ -140,6 +130,23 @@ function parseTestTable(body: Record<string, unknown>): CreateTable {
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const store = opts.databaseUrl ? await PgStore.open(opts.databaseUrl) : new MemoryStore();
   const tables = new TableService(store);
+  const accounts = new AccountService(store);
+  const routes: Route[] = [
+    { method: "POST", pattern: /^\/api\/signup$/, auth: false, run: async ({ req }) => ({ status: 201, body: await accounts.signup(await readJson(req)) }) },
+    { method: "POST", pattern: /^\/api\/signin$/, auth: false, run: async ({ req }) => ({ status: 200, body: await accounts.signin(await readJson(req)) }) },
+    { method: "GET", pattern: /^\/api\/users\/([^/]+)$/, auth: true, run: async ({ params }) => ({ status: 200, body: await accounts.publicUser(params[0]) }) },
+    {
+      method: "POST",
+      pattern: /^\/api\/bot-tables$/,
+      auth: true,
+      run: async ({ user }) => {
+        const created = await tables.create({
+          seats: [{ kind: "user", userId: user.id, name: user.displayName }, { kind: "bot" }, { kind: "bot" }, { kind: "bot" }],
+        });
+        return { status: 201, body: { tableId: created.tableId, matchId: created.matchId, seat: 0, seatToken: created.seatTokens[0] } };
+      },
+    },
+  ];
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -169,13 +176,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return sendJson(res, 404, { error: "notFound" });
     }
 
-    if (path === "/api/bot-tables" && method === "POST") {
-      const body = await readJson(req);
-      const raw = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 24) : "";
-      const created = await tables.create({
-        seats: [{ kind: "open", name: raw || "You" }, { kind: "bot" }, { kind: "bot" }, { kind: "bot" }],
-      });
-      return sendJson(res, 201, { tableId: created.tableId, matchId: created.matchId, seat: 0, seatToken: created.seatTokens[0] });
+    if (path.startsWith("/api/")) {
+      for (const r of routes) {
+        const m = r.method === method ? r.pattern.exec(path) : null;
+        if (!m) continue;
+        const user = r.auth ? await accounts.auth(bearer(req)) : null;
+        const result = await r.run({ req, user: user!, params: m.slice(1).map(decodeURIComponent) });
+        return sendJson(res, result.status, result.body);
+      }
+      return sendJson(res, 404, { error: "notFound" });
     }
 
     if (opts.webDir && method === "GET" && !path.startsWith("/api/") && (await serveWeb(opts.webDir, path, res))) return;
@@ -184,7 +193,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   const server = http.createServer((req, res) => {
     route(req, res).catch((err) => {
-      if (err instanceof BadRequest) return sendJson(res, 400, { error: "badRequest", message: err.message });
+      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.code, message: err.message });
       console.error(err);
       if (!res.headersSent) sendJson(res, 500, { error: "internal" });
     });
