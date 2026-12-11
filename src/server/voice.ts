@@ -1,6 +1,7 @@
 /** One page's voice connection, as the relay sees it. */
 export interface VoiceConn {
   send(data: Buffer): void;
+  close?(code: number, reason: string): void;
 }
 
 /** The largest voice packet the relay passes on: an Opus packet of 60 ms at 32 kbit/s is 240 bytes. */
@@ -31,6 +32,14 @@ export class VoiceRelay {
     let room = this.rooms.get(tableId);
     if (!room) this.rooms.set(tableId, (room = new Set()));
     room.add(conn);
+  }
+
+  /** Closes every page's voice at a table, as the table moves to another copy. */
+  closeRoom(tableId: string, code: number) {
+    for (const conn of [...(this.rooms.get(tableId) ?? [])]) {
+      this.leave(conn);
+      conn.close?.(code, "the table moved");
+    }
   }
 
   leave(conn: VoiceConn) {

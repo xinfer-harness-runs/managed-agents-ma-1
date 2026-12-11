@@ -201,6 +201,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     models: (name) => makeModel(name, { apiKey: opts.anthropicApiKey }),
     copy,
     leaseMs,
+    onLost: (id) => voice.closeRoom(id, CLOSE_RESTART),
   });
   const meter = new LoadMeter();
   if (opts.fixedLoad) meter.override(opts.fixedLoad);
@@ -441,6 +442,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       send: (data) => {
         if (ws.readyState === ws.OPEN && ws.bufferedAmount < MAX_VOICE_BUFFERED) ws.send(data, { binary: true });
       },
+      close: (code, reason) => ws.close(code, reason),
     };
     let joined = false;
     let closed = false;

@@ -6,6 +6,8 @@ import { SeatClient, createTable, post } from "./client.js";
 import { api, signUp } from "./accounts.js";
 import { actAndWait } from "./drive.js";
 import { QUIET } from "./server.js";
+import WebSocket from "ws";
+import pg from "pg";
 
 const LEASE = 1500;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -239,6 +241,37 @@ describe("copies that start together (R73)", () => {
       expect(["w", "x", "y", "z"]).toContain(await where(copies[0].url, t.tableId));
     } finally {
       await Promise.all(copies.map((c) => c.close()));
+    }
+  });
+});
+
+describe("a copy that finds another copy took its table (R72)", () => {
+  it("lets it go: its seat and voice connections close, and it sends them nothing more", async () => {
+    const db = await freshDatabaseUrl();
+    const a = await copy("a", db);
+    try {
+      const mei = await signUp(a.url, { displayName: "Mei" });
+      const made = await (await api(a.url, "POST", "/api/tables", mei.token, { private: true })).json();
+      const seat = await SeatClient.connect(a.url, made.seatToken);
+      await seat.nextState();
+      const voice = new WebSocket(a.url.replace("http", "ws") + "/voice?token=" + made.seatToken);
+      const voiceClosed = new Promise<number>((r) => voice.on("close", (code) => r(code)));
+      await new Promise((r) => voice.on("message", r));
+
+      // Another copy takes the table, as after a freeze longer than a lease.
+      const client = new pg.Client(db);
+      await client.connect();
+      await client.query(
+        "INSERT INTO copies (name, address, cpu, memory, tables, stopping, heartbeat_at) VALUES ('elsewhere', 'http://127.0.0.1:9', 0, 0, 1, false, now())",
+      );
+      await client.query("UPDATE tables SET owner = 'elsewhere', epoch = epoch + 1 WHERE id = $1", [made.tableId]);
+      await client.end();
+
+      expect((await seat.waitClosed(3000))?.code).toBe(1012);
+      expect(await voiceClosed).toBe(1012);
+      expect((await (await fetch(a.url + "/health")).json()).tables).toBe(0);
+    } finally {
+      await a.close();
     }
   });
 });

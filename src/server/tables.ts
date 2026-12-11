@@ -16,6 +16,8 @@ export interface TableServiceOptions {
   copy?: string;
   /** How long a copy's heartbeat holds its tables (R67). */
   leaseMs?: number;
+  /** Called when this copy lets a table go, so the connections that aren't seats close too. */
+  onLost?: (tableId: string) => void;
 }
 
 /** R67: a copy whose heartbeat is older than this has lost its tables to the other copies. */
@@ -357,6 +359,7 @@ export class TableService {
       else conn.close(CLOSE_RESTART, "the table moved");
     }
     rt.conns.clear();
+    this.opts.onLost?.(rt.rec.id);
   }
 
   /** Lets go of every table whose epoch in the database isn't this copy's any more (R72). */
