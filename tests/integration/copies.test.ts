@@ -210,6 +210,24 @@ describe("emails and their limits across copies (R69, R71)", () => {
     expect((await post(a.url, "/api/signup/confirm", { email, code })).status).toBe(400);
   });
 
+  it("after a password reset through one copy, the older sign-in tokens answer 401 on every copy (R66)", async () => {
+    const email = "r" + Date.now() + "@example.com";
+    await post(a.url, "/api/signup", { email, password: "password-1", displayName: "R" });
+    await post(b.url, "/api/signup/confirm", { email, code: (await emails(a.url, email))[0].text.match(/\d{6}/)[0] });
+    const onA = await (await post(a.url, "/api/signin", { email, password: "password-1" })).json();
+    const onB = await (await post(b.url, "/api/signin", { email, password: "password-1" })).json();
+    for (const [url, tok] of [[a.url, onA.token], [b.url, onA.token], [a.url, onB.token], [b.url, onB.token]]) {
+      expect((await api(url, "GET", "/api/invitations", tok)).status).toBe(200);
+    }
+    await post(b.url, "/api/password/forgot", { email });
+    const code = (await emails(a.url, email)).at(-1).text.match(/\d{6}/)[0];
+    expect((await post(a.url, "/api/password/reset", { email, code, password: "password-2" })).status).toBe(200);
+    for (const [url, tok] of [[a.url, onA.token], [b.url, onA.token], [a.url, onB.token], [b.url, onB.token]]) {
+      expect((await api(url, "GET", "/api/invitations", tok)).status).toBe(401);
+    }
+    expect((await post(b.url, "/api/signin", { email, password: "password-2" })).status).toBe(200);
+  });
+
   it("16 invitation emails in an hour count the emails sent through every copy", async () => {
     const people = [];
     for (let i = 0; i < 2; i++) {

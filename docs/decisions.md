@@ -392,3 +392,22 @@ Decisions made while building, newest last. For each: the date, the decision, an
   40 seconds closes the connection and opens a new one.
 - **A seat taken by a newer connection** (`4001`, R70): the page doesn't reconnect, so two windows don't take the seat
   from each other forever; it says "This seat is open in another window." (这个座位已在另一个窗口打开。).
+
+## 2026-12-11: Group 3, Docker and deployment
+
+- **The image.** `node:22-bookworm-slim`, in stages: one installs every dependency and builds `dist/` (server, proxy and
+  web table), one installs only the production dependencies, and the last copies both and runs as the user `node`.
+  pnpm is installed with npm at the version the repository uses, rather than through corepack, whose signing keys
+  have broken builds before. `.dockerignore` keeps `node_modules`, `dist` and test output out of the build context.
+- **`compose.yaml`.** `db` is `postgres:16` with a named volume and a `pg_isready` health check; `server` is built from
+  the `Dockerfile`, with two replicas, every setting of section 4.1 from the environment with a default, a health
+  check on `/health`, and `stop_grace_period: 15s` (a copy stops within 10 seconds of SIGTERM); `proxy` is built from
+  the same `Dockerfile` (a built service may not name an image) and runs `node dist/proxy/main.js` on port 8080. The
+  database's user and name are `guandan`, its password `${POSTGRES_PASSWORD:-guandan}`.
+- **No restart policy on `server`.** A copy that Docker brings back at once under the same host name would take its
+  own tables back before another copy could, which hides R67's hand-over; `db` and `proxy` restart. `DEPLOY.md` adds
+  `restart: unless-stopped` for the copies in an override file on a real server.
+- **`DEPLOY.md`** covers one Linux server at any provider: the machine, Docker and Caddy, the settings in `.env`, the
+  bundled database or a managed one, backups with `pg_dump`, HTTPS through Caddy (the microphone needs `https://`),
+  scaling with `--scale`, and moving to a new version with `git pull`, `build` and `up -d`, with a short pause since
+  old and new versions don't run side by side (a non-goal).
