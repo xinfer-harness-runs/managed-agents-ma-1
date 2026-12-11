@@ -102,3 +102,28 @@ describe.each(kinds)("the %s store keeps accounts (R30, R33)", (_name, make) => 
     expect((await store.userById(u.id))!.passwordHash).toBe("h9");
   });
 });
+
+describe.each(kinds)("the %s store keeps email codes (R37)", (_name, make) => {
+  let store: AnyStore;
+  beforeAll(async () => (store = await make()));
+  afterAll(async () => store.close?.());
+
+  it("uses a code once, before it expires", async () => {
+    await store.putCode("a@x.org", "signup", "c1", 1000);
+    expect(await store.useCode("a@x.org", "reset", "c1", 500)).toBe(false);
+    expect(await store.useCode("b@x.org", "signup", "c1", 500)).toBe(false);
+    expect(await store.useCode("a@x.org", "signup", "c1", 500)).toBe(true);
+    expect(await store.useCode("a@x.org", "signup", "c1", 500)).toBe(false);
+    await store.putCode("a@x.org", "signup", "c2", 1000);
+    expect(await store.useCode("a@x.org", "signup", "c2", 1000)).toBe(false);
+  });
+
+  it("ends a code after five wrong tries; a new code starts the count again", async () => {
+    await store.putCode("c@x.org", "reset", "good", 10_000);
+    for (let i = 0; i < 5; i++) expect(await store.useCode("c@x.org", "reset", "bad", 0)).toBe(false);
+    expect(await store.useCode("c@x.org", "reset", "good", 0)).toBe(false);
+    await store.putCode("c@x.org", "reset", "good2", 10_000);
+    for (let i = 0; i < 4; i++) await store.useCode("c@x.org", "reset", "bad", 0);
+    expect(await store.useCode("c@x.org", "reset", "good2", 0)).toBe(true);
+  });
+});

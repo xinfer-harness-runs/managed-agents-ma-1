@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { migrate, openPool } from "./db.js";
-import { newUserId, type NewUser, type Store, type TableRecord, type User } from "./store.js";
+import { MAX_CODE_TRIES, newUserId, type CodePurpose, type NewUser, type Store, type TableRecord, type User } from "./store.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toUser(r: any): User {
@@ -107,6 +107,28 @@ export class PgStore implements Store {
   async sessionUser(tokenHash: string): Promise<string | null> {
     const { rows } = await this.pool.query("SELECT user_id FROM sessions WHERE token_hash = $1", [tokenHash]);
     return rows[0]?.user_id ?? null;
+  }
+
+  async putCode(email: string, purpose: CodePurpose, codeHash: string, expiresAt: number): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO email_codes (email, purpose, code_hash, expires_at, tries, used) VALUES ($1, $2, $3, $4, 0, false)
+       ON CONFLICT (email, purpose) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at,
+         tries = 0, used = false`,
+      [email, purpose, codeHash, new Date(expiresAt)],
+    );
+  }
+
+  async useCode(email: string, purpose: CodePurpose, codeHash: string, now: number): Promise<boolean> {
+    // One statement, so two tries at the same moment can't both use the code or both escape the count.
+    const { rows } = await this.pool.query(
+      `UPDATE email_codes SET
+         used = (code_hash = $3),
+         tries = tries + (CASE WHEN code_hash = $3 THEN 0 ELSE 1 END)
+       WHERE email = $1 AND purpose = $2 AND NOT used AND expires_at > $4 AND tries < $5
+       RETURNING used`,
+      [email, purpose, codeHash, new Date(now), MAX_CODE_TRIES],
+    );
+    return rows[0]?.used === true;
   }
 
   /** Runs work in one transaction. */

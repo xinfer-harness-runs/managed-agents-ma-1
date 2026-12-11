@@ -82,6 +82,25 @@ export interface AccountStore {
   setPassword(id: string, passwordHash: string): Promise<void>;
   addSession(tokenHash: string, userId: string): Promise<void>;
   sessionUser(tokenHash: string): Promise<string | null>;
+  /** Keeps a new email code, in place of any earlier one for the same email and purpose. */
+  putCode(email: string, purpose: CodePurpose, codeHash: string, expiresAt: number): Promise<void>;
+  /**
+   * Uses a code once (R37): true when it is right, unused, not expired and has had fewer than 5 wrong tries. A wrong
+   * code counts as a try.
+   */
+  useCode(email: string, purpose: CodePurpose, codeHash: string, now: number): Promise<boolean>;
+}
+
+export type CodePurpose = "signup" | "reset";
+
+/** Five wrong tries end a code (R37). */
+export const MAX_CODE_TRIES = 5;
+
+interface CodeRecord {
+  codeHash: string;
+  expiresAt: number;
+  tries: number;
+  used: boolean;
 }
 
 export type Store = TableStore & AccountStore;
@@ -93,6 +112,22 @@ export { newUserId };
 export class MemoryStore implements Store {
   private users = new Map<string, User>();
   private sessions = new Map<string, string>();
+  private codes = new Map<string, CodeRecord>();
+
+  async putCode(email: string, purpose: CodePurpose, codeHash: string, expiresAt: number): Promise<void> {
+    this.codes.set(purpose + ":" + email, { codeHash, expiresAt, tries: 0, used: false });
+  }
+
+  async useCode(email: string, purpose: CodePurpose, codeHash: string, now: number): Promise<boolean> {
+    const c = this.codes.get(purpose + ":" + email);
+    if (!c || c.used || c.expiresAt <= now || c.tries >= MAX_CODE_TRIES) return false;
+    if (c.codeHash !== codeHash) {
+      c.tries += 1;
+      return false;
+    }
+    c.used = true;
+    return true;
+  }
 
   async createUser(u: NewUser): Promise<User | null> {
     const old = await this.userByEmail(u.email);

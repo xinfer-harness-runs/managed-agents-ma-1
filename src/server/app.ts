@@ -10,6 +10,8 @@ import { TableService, type CreateTable, type Conn } from "./tables.js";
 import { WebSocketServer, type WebSocket } from "ws";
 import { HttpError, badRequest, bearer, readJson, sendJson } from "./http.js";
 import { AccountService } from "./accounts.js";
+import { TestMailer, makeMailer, type EmailSettings } from "./mail.js";
+import type { TurnstileSettings } from "./turnstile.js";
 import type { User } from "./store.js";
 
 /** One call of the HTTP interfaces under /api/. */
@@ -28,6 +30,12 @@ export interface ServerOptions {
   webDir?: string;
   /** The Postgres database (R33). Without one, everything is kept in memory. */
   databaseUrl?: string;
+  /** The email provider (section 4.1); none when missing. */
+  email?: EmailSettings;
+  /** Cloudflare Turnstile (R38); off when missing. */
+  turnstile?: TurnstileSettings;
+  /** The time, in ms since the epoch; tests move it. */
+  clock?: () => number;
 }
 
 export interface RunningServer {
@@ -130,10 +138,21 @@ function parseTestTable(body: Record<string, unknown>): CreateTable {
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const store = opts.databaseUrl ? await PgStore.open(opts.databaseUrl) : new MemoryStore();
   const tables = new TableService(store);
-  const accounts = new AccountService(store);
+  const mailer = opts.email ? makeMailer(opts.email) : null;
+  const accounts = new AccountService(store, { mailer, turnstile: opts.turnstile ?? null, clock: opts.clock ?? Date.now });
+  const ok = { status: 200, body: { ok: true } };
   const routes: Route[] = [
     { method: "POST", pattern: /^\/api\/signup$/, auth: false, run: async ({ req }) => ({ status: 201, body: await accounts.signup(await readJson(req)) }) },
     { method: "POST", pattern: /^\/api\/signin$/, auth: false, run: async ({ req }) => ({ status: 200, body: await accounts.signin(await readJson(req)) }) },
+    { method: "POST", pattern: /^\/api\/signup\/confirm$/, auth: false, run: async ({ req }) => (await accounts.confirm(await readJson(req)), ok) },
+    { method: "POST", pattern: /^\/api\/password\/forgot$/, auth: false, run: async ({ req }) => (await accounts.forgot(await readJson(req)), ok) },
+    { method: "POST", pattern: /^\/api\/password\/reset$/, auth: false, run: async ({ req }) => (await accounts.reset(await readJson(req)), ok) },
+    {
+      method: "GET",
+      pattern: /^\/api\/config$/,
+      auth: false,
+      run: async () => ({ status: 200, body: { email: mailer !== null, turnstileSiteKey: opts.turnstile?.siteKey ?? null } }),
+    },
     { method: "GET", pattern: /^\/api\/users\/([^/]+)$/, auth: true, run: async ({ params }) => ({ status: 200, body: await accounts.publicUser(params[0]) }) },
     {
       method: "POST",
@@ -159,6 +178,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (path === "/test/tables" && method === "POST") {
         const created = await tables.create(parseTestTable(await readJson(req)));
         return sendJson(res, 200, created);
+      }
+      if (path === "/test/emails" && method === "GET" && mailer instanceof TestMailer) {
+        return sendJson(res, 200, mailer.to(url.searchParams.get("to") ?? ""));
       }
       const peek = /^\/test\/tables\/([^/]+)\/state$/.exec(path);
       if (peek && method === "GET") {

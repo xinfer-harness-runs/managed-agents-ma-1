@@ -114,3 +114,18 @@ Decisions made while building, newest last. For each: the date, the decision, an
   account's display name; its `displayName` field is gone. Group 1's tests of that call and of the home page now sign
   up first: R30 replaces group 1's visitor start, and visitor play is a non-goal.
 - **Unknown `/api/` addresses** answer `404` even without a sign-in token; `401` is for the calls section 4.4 lists.
+- **Email codes** are kept as a SHA-256 hash, one per email and purpose (sign-up or reset); a new code replaces the
+  old one and starts its count of wrong tries again. Checking a code is one SQL statement, so two tries at the same
+  moment can't both use it or both escape the count. A reset checks the new password's length before the code, so a
+  short password doesn't use up the code. A reset also confirms an unconfirmed account: the code reached its email.
+- **Password reset for any account.** `/api/password/forgot` sends a code to any account with the email, confirmed
+  or not.
+- **SMTP** goes through `nodemailer`, with `SMTP_URL` as its connection URL. Without `EMAIL_FROM` the sender is
+  `Guandan <no-reply@localhost>`. Emails are in English and Chinese in one text; the code appears once.
+- **Turnstile in tests.** `TURNSTILE_VERIFY_URL` (not in the spec) replaces Cloudflare's siteverify address, so tests
+  can stand in for Cloudflare without network calls. A siteverify call that fails or times out (10 seconds) counts as a
+  refusal: `403`.
+- **`GET /api/config`** (no sign-in) tells the pages whether an email provider is set and Turnstile's site key, so the
+  pages can show the code steps, the "Forgot password?" link and the widget.
+- **The clock** of the accounts (code expiry, the invitation emails' hour) can be replaced in `startServer`, so tests
+  can move time forward.

@@ -29,6 +29,15 @@ export const MIGRATIONS: string[] = [
      created_at timestamptz NOT NULL DEFAULT now()
    );
    CREATE INDEX sessions_user ON sessions (user_id);`,
+  `CREATE TABLE email_codes (
+     email text NOT NULL,
+     purpose text NOT NULL,
+     code_hash text NOT NULL,
+     expires_at timestamptz NOT NULL,
+     tries integer NOT NULL DEFAULT 0,
+     used boolean NOT NULL DEFAULT false,
+     PRIMARY KEY (email, purpose)
+   );`,
 ];
 
 /** Any number at all; it names the lock held while the database is set up. */
