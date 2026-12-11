@@ -10,17 +10,36 @@ export interface Mailer {
   send(email: Email): Promise<void>;
 }
 
-/** `EMAIL_PROVIDER=test`: keeps each email in memory for `GET /test/emails`, and sends nothing. */
-export class TestMailer implements Mailer {
-  readonly sent: Email[] = [];
+/** Where `EMAIL_PROVIDER=test` keeps its emails: in the database, so every copy answers every copy's (R71). */
+export interface TestEmailStore {
+  keepTestEmail(email: Email): Promise<void>;
+  /** The emails to an address, oldest first; the address is compared without case. */
+  testEmails(to: string): Promise<Email[]>;
+}
 
-  async send(email: Email) {
+/** Keeps emails in memory, for a mailer without a database. */
+export class MemoryEmails implements TestEmailStore {
+  private sent: Email[] = [];
+
+  async keepTestEmail(email: Email) {
     this.sent.push({ ...email });
   }
 
-  to(address: string): Email[] {
-    const a = address.trim().toLowerCase();
-    return this.sent.filter((e) => e.to.toLowerCase() === a);
+  async testEmails(to: string) {
+    return this.sent.filter((e) => e.to.toLowerCase() === to);
+  }
+}
+
+/** `EMAIL_PROVIDER=test`: keeps each email for `GET /test/emails`, and sends nothing. */
+export class TestMailer implements Mailer {
+  constructor(private keep: TestEmailStore = new MemoryEmails()) {}
+
+  async send(email: Email) {
+    await this.keep.keepTestEmail({ to: email.to, subject: email.subject, text: email.text });
+  }
+
+  to(address: string): Promise<Email[]> {
+    return this.keep.testEmails(address.trim().toLowerCase());
   }
 }
 
@@ -46,8 +65,8 @@ export interface EmailSettings {
   from?: string;
 }
 
-export function makeMailer(s: EmailSettings): Mailer {
-  if (s.provider === "test") return new TestMailer();
+export function makeMailer(s: EmailSettings, keep?: TestEmailStore): Mailer {
+  if (s.provider === "test") return new TestMailer(keep);
   if (!s.smtpUrl) throw new Error("EMAIL_PROVIDER=smtp needs SMTP_URL.");
   return new SmtpMailer(s.smtpUrl, s.from || "Guandan <no-reply@localhost>");
 }

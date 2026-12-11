@@ -75,6 +75,14 @@ export const MIGRATIONS: string[] = [
      stopping boolean NOT NULL,
      heartbeat_at timestamptz NOT NULL
    );`,
+  `CREATE TABLE test_emails (
+     id bigserial PRIMARY KEY,
+     to_address text NOT NULL,
+     subject text NOT NULL,
+     text text NOT NULL,
+     sent_at timestamptz NOT NULL DEFAULT now()
+   );
+   CREATE INDEX test_emails_to ON test_emails (lower(to_address), id);`,
 ];
 
 /** Any number at all; it names the lock held while the database is set up. */

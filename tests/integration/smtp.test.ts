@@ -60,6 +60,6 @@ describe("sending email through SMTP (section 4.1)", () => {
     expect(() => makeMailer({ provider: "smtp" })).toThrow(/SMTP_URL/);
     const test = makeMailer({ provider: "test" }) as TestMailer;
     await test.send({ to: "A@x.org", subject: "s", text: "t" });
-    expect(test.to("a@x.org")).toEqual([{ to: "A@x.org", subject: "s", text: "t" }]);
+    expect(await test.to("a@x.org")).toEqual([{ to: "A@x.org", subject: "s", text: "t" }]);
   });
 });

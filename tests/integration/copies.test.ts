@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
-import { startServer, type RunningServer } from "../../src/server/app.js";
+import { startServer, type RunningServer, type ServerOptions } from "../../src/server/app.js";
 import { makeDeck } from "../../src/rules/cards.js";
 import { freshDatabaseUrl } from "./db.js";
 import { SeatClient, createTable, post } from "./client.js";
@@ -11,8 +11,8 @@ const LEASE = 1500;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Copies of the server in this process, on one database. */
-async function copy(name: string, databaseUrl: string) {
-  return startServer({ port: 0, testMode: true, databaseUrl, copyName: name, leaseMs: LEASE, beatMs: 200, fixedLoad: QUIET });
+async function copy(name: string, databaseUrl: string, more: Partial<ServerOptions> = {}) {
+  return startServer({ port: 0, testMode: true, databaseUrl, copyName: name, leaseMs: LEASE, beatMs: 200, fixedLoad: QUIET, ...more });
 }
 
 const where = async (url: string, id: string) => (await (await fetch(url + "/test/tables/" + id)).json()).copy;
@@ -182,4 +182,49 @@ describe("a copy lost in the middle of a hand (R67, R68)", () => {
       await a.close();
     }
   }, 30000);
+});
+
+describe("emails and their limits across copies (R69, R71)", () => {
+  let a: RunningServer;
+  let b: RunningServer;
+  beforeAll(async () => {
+    const db = await freshDatabaseUrl();
+    [a, b] = await Promise.all([copy("a", db, { email: { provider: "test" } }), copy("b", db, { email: { provider: "test" } })]);
+  });
+  afterAll(async () => {
+    await Promise.all([a.close(), b.close()]);
+  });
+  const emails = async (url: string, to: string) => (await fetch(url + "/test/emails?to=" + encodeURIComponent(to))).json();
+
+  it("GET /test/emails on any copy answers the emails every copy sent, and wrong tries count on every copy", async () => {
+    const email = "x" + Date.now() + "@example.com";
+    expect((await post(a.url, "/api/signup", { email, password: "password-1", displayName: "X" })).status).toBe(201);
+    const fromB = await emails(b.url, email);
+    expect(fromB).toHaveLength(1);
+    expect(await emails(a.url, email)).toEqual(fromB);
+    const code = fromB[0].text.match(/\d{6}/)[0];
+    const wrong = String((Number(code) + 1) % 1000000).padStart(6, "0");
+    for (let i = 0; i < 5; i++) expect((await post(i % 2 ? a.url : b.url, "/api/signup/confirm", { email, code: wrong })).status).toBe(400);
+    expect((await post(a.url, "/api/signup/confirm", { email, code })).status).toBe(400);
+  });
+
+  it("16 invitation emails in an hour count the emails sent through every copy", async () => {
+    const people = [];
+    for (let i = 0; i < 2; i++) {
+      const email = "inv" + i + "-" + Date.now() + "@example.com";
+      await post(a.url, "/api/signup", { email, password: "password-1", displayName: "P" + i });
+      const code = (await emails(a.url, email))[0].text.match(/\d{6}/)[0];
+      await post(b.url, "/api/signup/confirm", { email, code });
+      const res = await post(b.url, "/api/signin", { email, password: "password-1" });
+      people.push({ email, ...(await res.json()) });
+    }
+    const [host, guest] = people;
+    const made = await (await api(a.url, "POST", "/api/tables", host.token, { private: true, roomVoice: false })).json();
+    for (let i = 0; i < 16; i++) {
+      const res = await api(i % 2 ? a.url : b.url, "POST", "/api/tables/" + made.tableId + "/invite", host.token, { email: guest.email });
+      expect(res.status).toBe(200);
+    }
+    expect((await api(b.url, "POST", "/api/tables/" + made.tableId + "/invite", host.token, { email: guest.email })).status).toBe(429);
+    expect(await emails(b.url, guest.email)).toHaveLength(17);
+  });
 });

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { ratingChanges, type RatingChange } from "./ratings.js";
 import type { GameState } from "../rules/game.js";
+import { MemoryEmails, type TestEmailStore } from "./mail.js";
 
 export type SeatKind = "open" | "bot" | "model" | "user" | "empty";
 
@@ -216,7 +217,7 @@ export interface ClusterStore {
   liveCounts(): Promise<Record<string, number>>;
 }
 
-export type Store = TableStore & AccountStore & InvitationStore & MatchStore & ClusterStore;
+export type Store = TableStore & AccountStore & InvitationStore & MatchStore & ClusterStore & TestEmailStore;
 
 /**
  * The match as it should be once its table's record is saved: finished with the winner and, when rated, the new
@@ -236,7 +237,7 @@ const newUserId = () => "u" + randomBytes(8).toString("hex");
 export { newUserId };
 
 /** The store kept in memory, as JSON, so every read is a copy. */
-export class MemoryStore implements Store {
+export class MemoryStore extends MemoryEmails implements Store {
   private users = new Map<string, User>();
   private sessions = new Map<string, string>();
   private codes = new Map<string, CodeRecord>();

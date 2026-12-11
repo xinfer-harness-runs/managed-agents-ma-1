@@ -359,3 +359,14 @@ Decisions made while building, newest last. For each: the date, the decision, an
   reconnect through the proxy, and the copy that gets them takes the tables at once.
 - **Startup.** A copy listens first and answers `503` until it has written its heartbeat and taken back the tables
   that a copy of its name ran (a restart, as in R46); then `/health` answers `200`.
+- **Test emails (R71).** With `EMAIL_PROVIDER=test` and a database, each email is kept in a table `test_emails`, so
+  `GET /test/emails` on any copy answers what every copy sent. Without a database they stay in memory, as before.
+- **The load (R63).** In a container with cgroup v2, `cpu` is `usage_usec` of `cpu.stat` over the last 5 seconds,
+  divided by the limit in `cpu.max` (or the machine's CPUs when it says `max`), and `memory` is `memory.current` less
+  `inactive_file` (page cache Linux drops at once, as `docker stats` counts it) over `memory.max` (or the machine's
+  memory). Cgroup v1's files are read the same way. Outside a container, the machine's: `/proc/stat` and
+  `MemAvailable` in `/proc/meminfo`. The copy reads the CPU once a second.
+- **Tests and the load.** Tests run many servers and browsers on one machine at once, which would make every copy
+  busy. So the test servers report a fixed load: `fixedLoad` in `startServer`, or `GUANDAN_FIXED_LOAD=<cpu>,<memory>`
+  for a process (not in the spec; a real deployment never sets it). With `TEST_MODE=1`, `POST /test/load` with
+  `{"cpu","memory"}` sets a copy's load by hand, and `{}` measures again; the tests of R64 and R65 use it.

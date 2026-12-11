@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { migrate, openPool } from "./db.js";
+import type { Email } from "./mail.js";
 import {
   HOUR_MS,
   INVITE_EMAILS_PER_HOUR,
@@ -336,6 +337,18 @@ export class PgStore implements Store {
       "SELECT owner, count(*)::int AS n FROM tables WHERE live AND owner IS NOT NULL GROUP BY owner",
     );
     return Object.fromEntries(rows.map((r) => [r.owner, r.n]));
+  }
+
+  async keepTestEmail(e: Email): Promise<void> {
+    await this.pool.query("INSERT INTO test_emails (to_address, subject, text) VALUES ($1, $2, $3)", [e.to, e.subject, e.text]);
+  }
+
+  async testEmails(to: string): Promise<Email[]> {
+    const { rows } = await this.pool.query(
+      "SELECT to_address, subject, text FROM test_emails WHERE lower(to_address) = $1 ORDER BY id",
+      [to],
+    );
+    return rows.map((r) => ({ to: r.to_address, subject: r.subject, text: r.text }));
   }
 
   /** Runs work in one transaction. */

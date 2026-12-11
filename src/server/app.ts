@@ -206,7 +206,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (opts.fixedLoad) meter.override(opts.fixedLoad);
   let cluster: Cluster | null = null;
   let ready = false;
-  const mailer = opts.email ? makeMailer(opts.email) : null;
+  const mailer = opts.email ? makeMailer(opts.email, store) : null;
   const accounts = new AccountService(store, { mailer, turnstile: opts.turnstile ?? null, clock: opts.clock ?? Date.now });
   const ok = { status: 200, body: { ok: true } };
   const clock = opts.clock ?? Date.now;
@@ -314,7 +314,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return sendJson(res, 200, created);
       }
       if (path === "/test/emails" && method === "GET" && mailer instanceof TestMailer) {
-        return sendJson(res, 200, mailer.to(url.searchParams.get("to") ?? ""));
+        return sendJson(res, 200, await mailer.to(url.searchParams.get("to") ?? ""));
       }
       const peek = /^\/test\/tables\/([^/]+)\/state$/.exec(path);
       if (peek && method === "GET") {
