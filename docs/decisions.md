@@ -219,3 +219,16 @@ Decisions made while building, newest last. For each: the date, the decision, an
   `DATABASE_URL` (made by `scripts/create-schema.mjs`), so each run starts from an empty database.
 - **Group 1's browser and page tests** of the home page now sign up first, and the check that the display name box
   reads "昵称" moved to `/signup`, where the box now is.
+
+## 2026-12-11: Room voice, the setting
+
+- **Branch.** Room voice is committed to `main` and pushed there, like groups 1 and 2: the session named no other
+  branch.
+- **The spec.** R54 to R62 are added to `docs/spec.md` as section 2.5; scaling and deployment move to 2.6.
+- **`roomVoice`** is kept in the table's lobby record (inside the table's `jsonb`), so it needs no migration and
+  survives a restart. A record made before this has no field and counts as no room voice. `POST /api/tables` answers
+  `400` when `roomVoice` is there but isn't `true` or `false`. There is no call that changes it (R59).
+- **Who has it.** Only tables made with `POST /api/tables` (private or not) can have room voice. Tables with three
+  bots and test tables (section 4.3) never do, so the test setup interface keeps its behaviour.
+- **The pages learn it** from `roomVoice` in `GET /api/tables/<id>` and from an extra field `roomVoice` in the state
+  message, next to the other extra fields; the fields of section 4.2 are unchanged.

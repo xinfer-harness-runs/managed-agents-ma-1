@@ -1,6 +1,6 @@
 import { rankCode } from "../rules/cards.js";
 import { pendingSeats } from "../rules/game.js";
-import type { TableRecord } from "./store.js";
+import { hasRoomVoice, type TableRecord } from "./store.js";
 
 /** The state message a seat gets (section 4.2), with a few extra fields for the web table. */
 export function stateFor(rec: TableRecord, seat: number, now: number) {
@@ -45,5 +45,6 @@ export function stateFor(rec: TableRecord, seat: number, now: number) {
     timeoutSeq: rec.timeoutSeq,
     names: rec.seats.map((s) => s.name),
     kinds: rec.seats.map((s) => (s.kind === "user" ? "open" : s.kind)),
+    roomVoice: hasRoomVoice(rec),
   };
 }

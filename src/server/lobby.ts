@@ -4,7 +4,7 @@ import { normalEmail } from "./accounts.js";
 import { invitationEmail, type Mailer } from "./mail.js";
 import { checkTurnstile, type TurnstileSettings } from "./turnstile.js";
 import type { TableService } from "./tables.js";
-import type { SeatRecord, Store, TableRecord, User } from "./store.js";
+import { hasRoomVoice, type SeatRecord, type Store, type TableRecord, type User } from "./store.js";
 
 export interface LobbyOptions {
   mailer: Mailer | null;
@@ -32,6 +32,7 @@ export class Lobby {
   ) {}
 
   async create(user: User, body: Record<string, unknown>) {
+    if (body.roomVoice !== undefined && typeof body.roomVoice !== "boolean") throw badRequest("roomVoice is true or false.");
     const created = await this.tables.create({
       seats: [
         { kind: "user", userId: user.id, name: user.displayName },
@@ -39,7 +40,7 @@ export class Lobby {
         { kind: "empty" },
         { kind: "empty" },
       ],
-      lobby: { private: body.private !== false, creatorId: user.id, started: false, invited: [] },
+      lobby: { private: body.private !== false, creatorId: user.id, started: false, invited: [], roomVoice: body.roomVoice !== false },
     });
     return { tableId: created.tableId, seat: 0, seatToken: created.seatTokens[0]! };
   }
@@ -130,6 +131,7 @@ export class Lobby {
       private: rec.lobby.private,
       creatorId: rec.lobby.creatorId,
       started: rec.lobby.started,
+      roomVoice: hasRoomVoice(rec),
       seats: rec.seats.map(seatView),
       you: { seat: seat >= 0 ? seat : null, seatToken: seat >= 0 ? rec.seats[seat].token : null, creator, invited },
     };

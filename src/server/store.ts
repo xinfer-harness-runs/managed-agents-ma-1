@@ -11,6 +11,8 @@ export interface LobbyInfo {
   started: boolean;
   /** The accounts the creator invited. */
   invited: string[];
+  /** Live voice for the people seated (R54); fixed when the table is made. Missing in records made before it. */
+  roomVoice?: boolean;
 }
 
 export interface SeatRecord {
@@ -57,6 +59,11 @@ export interface TableRecord {
   clockKey?: string | null;
   /** Set for tables made with `POST /api/tables`. */
   lobby?: LobbyInfo | null;
+}
+
+/** Whether a table has room voice (R54): only tables made through the accounts interface with it on. */
+export function hasRoomVoice(rec: TableRecord): boolean {
+  return rec.lobby?.roomVoice === true;
 }
 
 /** The one interface all game state sits behind (R14). */

@@ -1,6 +1,6 @@
 # Spec: the Guandan platform
 
-Status: approved for groups 1 and 2.
+Status: approved for groups 1 and 2, and for room voice (R54 to R62, from `docs/request.md`).
 
 The Guandan platform lets people and AI players play Guandan (掼蛋) online, four to a table, in two teams. This spec
 covers the whole product. `docs/goal.md` says which part is the current goal.
@@ -334,7 +334,40 @@ Each requirement names the group it belongs to. `docs/roadmap.md` lists the grou
 - **R43** An outside program can sit at a table with an account's seat token, through the seat protocol. The server
   can't tell it from a person.
 
-### 2.5 Scaling and deployment (group 3)
+### 2.5 Room voice (request after group 2)
+
+Live voice for everyone seated at a private table, as at a real table. From `docs/request.md`.
+
+- **R54** Whoever creates a private table chooses whether it has room voice. The signed-in home page has a checkbox
+  "Room voice" for "Create private table". It is checked unless the person unchecks it. The choice can't change after
+  the table is created. A table started with three bots has no room voice.
+- **R55** At a table with room voice, every person who sits down must let the browser use the microphone.
+  - "Create private table" with room voice asks for the microphone before it creates the table. "Join" asks before it
+    takes the seat.
+  - A person who refuses gets no seat, and no table is created for them. The page shows an alert that starts with
+    "Room voice needs the microphone" and lets them try again.
+  - A table without room voice never asks for the microphone, and its pages play no voice.
+- **R56** A person's microphone is on when they sit down. From then on, everyone else seated at the table hears them
+  live, as in a call, while they are on the table's pages: on the private table's page `/tables/<tableId>`, while
+  they wait for the match; on the table page `/play/<tableId>?token=<seatToken>`, once the match starts, until they
+  leave it. A page never plays its own person's voice back to them.
+- **R57** Each seated person has a button "Mute" that turns their own microphone off, and on again. The button is
+  pressed (`aria-pressed="true"`) while the microphone is off. No one can mute another person.
+- **R58** Each seated person has a slider "Room volume", from 0 to 100 in steps of 1, which starts at 100. It sets how
+  loud the room's voices play for that person only. At 0 they hear nothing. The value is the share of full volume, so
+  at 50 the voices play half as loud.
+- **R59** No one can turn a table's room voice off once it is created.
+- **R60** Muting and the room volume carry over when the page moves from the private table's page to the table page.
+- **R61** Built-in bots and AI players don't speak and hear nothing. Neither does an outside program that sits at the
+  table through the seat protocol: room voice is only on the web pages.
+- **R62** Voice travels through the server, on the one port of section 4.1, so it works between people on different
+  networks and through a proxy that passes only HTTPS and WebSocket traffic. A page sends no voice while its person is
+  silent. While they speak, it sends at most 32 kbit/s for their voice, counting everything it sends for it.
+
+Browsers play sound only after a click on the page, so the click that seats a person (R55) also starts the room's
+sound.
+
+### 2.6 Scaling and deployment (group 3)
 
 - **R50** The server runs as any number of copies on one Postgres database, and any copy answers any request. A
   seat's connection may reach any copy (section 4.2). Players who signed in through different copies play at one
@@ -537,7 +570,7 @@ Every call but sign-up, sign-in and the email code calls needs the header `Autho
 | `POST /api/signin` | `{"email","password"}` | `200 {"token","userId"}`; `401` when either is wrong; `403` when both are right but the account isn't confirmed |
 | `POST /api/password/forgot` | `{"email"}` | `200` whether or not the email belongs to an account; a code is sent when it does; `404` without an email provider |
 | `POST /api/password/reset` | `{"email","code","password"}` | `200`, and the new password replaces the old; `400` for a wrong, old or used code, or a password shorter than 8 characters; `404` without an email provider |
-| `POST /api/tables` | `{"private":true}` | `201 {"tableId","seat":0,"seatToken"}`: the creator sits in seat 0 |
+| `POST /api/tables` | `{"private":true}`, and `"roomVoice"` (R54): `true` unless it is `false` | `201 {"tableId","seat":0,"seatToken"}`: the creator sits in seat 0 |
 | `POST /api/tables/<id>/invite` | `{"email"}` | `200`; `403` unless the caller created the table; `404` for an unknown email; with an email provider, `429` when the caller has sent 16 invitation emails in the last 60 minutes (R39) |
 | `POST /api/tables/<id>/join` | none | `200 {"seat","seatToken"}`, in the lowest free seat, or the caller's seat if already seated; `403` when the table is private and the caller isn't invited; `409` when it is full |
 | `POST /api/tables/<id>/seats/<seat>/ai` | `{"kind":"bot"}` or `{"kind":"model"}` | `200`; `403` unless the caller created the table; `409` when the seat is taken |
@@ -591,6 +624,10 @@ The browser tests find the page's parts by role and accessible name only.
   text box "Invite by email", the buttons "Invite", "Add AI player" (an AI player in the lowest empty seat) and "Start
   match". An invited player sees a button "Join". When the match starts, each player's page moves to the table page.
   With an email provider and Turnstile both set, the creator's page also shows Turnstile's widget for "Invite" (R39).
+- Room voice (R54 to R58): the signed-in home page has a checkbox "Room voice", checked at first. At a table with room
+  voice, the private table's page and the table page have a button "Mute" and a slider "Room volume" (ARIA role
+  `slider`); neither is there at a table without room voice. A refused microphone shows an alert (ARIA role `alert`)
+  that starts with "Room voice needs the microphone".
 
 In Chinese (R28), the parts carry these names and texts:
 
@@ -616,6 +653,8 @@ In Chinese (R28), the parts carry these names and texts:
 | Create private table, seats, bot, AI player, empty | 创建私人牌桌, 座位, 机器人, AI玩家, 空位 |
 | Invite by email, Invite, Add AI player, Start match, Join | 邮箱邀请, 邀请, 添加AI玩家, 开始比赛, 加入 |
 | Invitations | 收到的邀请 |
+| Room voice, Mute, Room volume | 房间语音, 静音, 房间音量 |
+| The alert "Room voice needs the microphone" | 房间语音需要麦克风 |
 
 ### 4.6 Docker (group 3)
 
