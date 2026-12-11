@@ -1,4 +1,6 @@
 import http from "node:http";
+import fs from "node:fs/promises";
+import nodePath from "node:path";
 import type { AddressInfo } from "node:net";
 import { isFullDeck } from "../rules/cards.js";
 import { parseRank } from "../rules/cards.js";
@@ -26,6 +28,39 @@ export function sendJson(res: http.ServerResponse, status: number, body: unknown
 }
 
 class BadRequest extends Error {}
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".json": "application/json",
+};
+
+/** Serves a file of the web app, or its index.html for the app's pages. */
+async function serveWeb(webDir: string, urlPath: string, res: http.ServerResponse): Promise<boolean> {
+  const root = nodePath.resolve(webDir);
+  const file = nodePath.resolve(root, "." + decodeURIComponent(urlPath));
+  const inside = file.startsWith(root + nodePath.sep);
+  const candidates = inside && nodePath.extname(file) ? [file] : [nodePath.join(root, "index.html")];
+  for (const f of candidates) {
+    try {
+      const body = await fs.readFile(f);
+      const immutable = f.includes(nodePath.sep + "assets" + nodePath.sep);
+      res.writeHead(200, {
+        "content-type": TYPES[nodePath.extname(f)] ?? "application/octet-stream",
+        "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
+      });
+      res.end(body);
+      return true;
+    } catch {
+      // Not there.
+    }
+  }
+  return false;
+}
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -139,6 +174,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return sendJson(res, 201, { tableId: created.tableId, matchId: created.matchId, seat: 0, seatToken: created.seatTokens[0] });
     }
 
+    if (opts.webDir && method === "GET" && !path.startsWith("/api/") && (await serveWeb(opts.webDir, path, res))) return;
     sendJson(res, 404, { error: "notFound" });
   }
 
