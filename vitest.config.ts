@@ -6,7 +6,7 @@ export default defineConfig({
     testTimeout: 30000,
     coverage: {
       provider: "v8",
-      include: ["src/**"],
+      include: ["src/**/*.{ts,tsx}"],
       // The two entry points only start the program; everything they start is covered.
       exclude: ["src/server/main.ts", "src/web/main.tsx"],
       reporter: ["text-summary", "json-summary"],
