@@ -27,8 +27,8 @@ export class SeatClient {
     w.forEach((f) => f());
   }
 
-  static connect(baseUrl: string, token: string): Promise<SeatClient> {
-    const ws = new WebSocket(baseUrl.replace("http", "ws") + "/ws?token=" + encodeURIComponent(token));
+  static connect(baseUrl: string, token: string, extra = ""): Promise<SeatClient> {
+    const ws = new WebSocket(baseUrl.replace("http", "ws") + "/ws?token=" + encodeURIComponent(token) + extra);
     const client = new SeatClient(ws);
     return new Promise((resolve, reject) => {
       ws.once("open", () => resolve(client));
