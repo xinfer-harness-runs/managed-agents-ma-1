@@ -92,6 +92,7 @@ export function dealHand(prev: GameState, deck: string[], firstLeader: number): 
   s.hands = deal(deck);
   s.handLevel = s.levels[s.levelTeam];
   s.handNumber += 1;
+  if (prev.phase === "handOver") s.lastFinished = prev.finished;
   s.finished = [];
   s.plays = 0;
   s.lastPlays = [null, null, null, null];
@@ -167,7 +168,13 @@ function play(prev: GameState, seat: number, cards: string[]): ActResult {
   s.trick.passed = [];
   s.lastPlays[seat] = { cards: [...cards] };
   s.plays += 1;
-  if (s.hands[seat].length === 0) s.finished.push(seat);
+  if (s.hands[seat].length === 0) {
+    s.finished.push(seat);
+    if (s.finished.includes(partner(seat))) {
+      endHand(s);
+      return { ok: true, state: s };
+    }
+  }
   s.turn = nextActive(s, seat);
   return { ok: true, state: s };
 }
@@ -186,4 +193,31 @@ function pass(prev: GameState, seat: number): ActResult {
     s.turn = nextActive(s, seat);
   }
   return { ok: true, state: s };
+}
+
+/** The full finishing order once a team has both finished (R6.1). */
+export function finishOrder(finished: number[], cardsLeft: number[]): number[] {
+  const order = [...finished];
+  let seat = finished[finished.length - 1];
+  for (let i = 0; i < 3; i++) {
+    seat = (seat + 1) % 4;
+    if (!order.includes(seat) && cardsLeft[seat] > 0) order.push(seat);
+  }
+  return order;
+}
+
+/** The team that moves up after a hand, and by how much (R6.2). */
+export function levelChange(order: number[]): { team: 0 | 1; up: number } {
+  const first = order[0];
+  const place = order.indexOf(partner(first));
+  return { team: teamOf(first), up: [0, 3, 2, 1][place] };
+}
+
+function endHand(s: GameState) {
+  s.finished = finishOrder(s.finished, s.hands.map((h) => h.length));
+  const { team, up } = levelChange(s.finished);
+  s.levels[team] = Math.min(14, s.levels[team] + up);
+  s.levelTeam = team;
+  s.phase = "handOver";
+  s.turn = null;
 }
