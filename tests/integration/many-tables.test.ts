@@ -33,7 +33,8 @@ describe("many tables at once (R10)", () => {
         createTable(server.url, { seats: ["open", "open", "open", "open"], clockSeconds, firstLeader: i }),
       ),
     );
-    const watchers = await Promise.all(made.map((t) => SeatClient.connect(server.url, t.seatTokens[0]!)));
+    // One connection per seat token: a newer one would close the older (R70).
+    const watchers = await Promise.all(made.map((t, i) => SeatClient.connect(server.url, t.seatTokens[(i + 2) % 4]!)));
     const followers = await Promise.all(made.map((t, i) => SeatClient.connect(server.url, t.seatTokens[i]!)));
     await Promise.all([...watchers, ...followers].map((w) => w.nextState()));
     await Promise.all(made.map((t) => post(server.url, "/test/tables/" + t.tableId + "/start")));

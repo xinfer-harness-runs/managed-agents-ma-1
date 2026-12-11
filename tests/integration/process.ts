@@ -30,7 +30,7 @@ export class ServerProcess {
   async start(timeoutMs = 20000) {
     const child = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], {
       cwd: root,
-      env: { ...process.env, ...this.env, PORT: String(this.port) },
+      env: { ...process.env, GUANDAN_FIXED_LOAD: "0.05,0.1", ...this.env, PORT: String(this.port) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     this.child = child;

@@ -1,5 +1,6 @@
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { startServer, type RunningServer } from "../../src/server/app.js";
+import { QUIET } from "./server.js";
 import { post } from "./client.js";
 import { api, newEmail, signIn } from "./accounts.js";
 import { freshDatabaseUrl } from "./db.js";
@@ -10,7 +11,7 @@ describe("email codes for sign-up and password reset (R37)", () => {
   let server: RunningServer;
   let offset = 0;
   beforeAll(async () => {
-    server = await startServer({
+    server = await startServer({ fixedLoad: QUIET,
       port: 0,
       testMode: true,
       databaseUrl: await freshDatabaseUrl(),
@@ -115,7 +116,7 @@ describe("email codes for sign-up and password reset (R37)", () => {
 
 describe("without an email provider", () => {
   let server: RunningServer;
-  beforeAll(async () => (server = await startServer({ port: 0, testMode: true, databaseUrl: await freshDatabaseUrl() })));
+  beforeAll(async () => (server = await startServer({ fixedLoad: QUIET, port: 0, testMode: true, databaseUrl: await freshDatabaseUrl() })));
   afterAll(() => server.close());
 
   it("confirms accounts at once and has no password reset", async () => {

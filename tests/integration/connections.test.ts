@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import pg from "pg";
 import { randomBytes } from "node:crypto";
 import { startServer } from "../../src/server/app.js";
+import { QUIET } from "./server.js";
 import { makeDeck } from "../../src/rules/cards.js";
 import { SeatClient, createTable, post } from "./client.js";
 import { newEmail } from "./accounts.js";
@@ -10,7 +11,7 @@ import { baseDatabaseUrl, freshDatabaseUrl } from "./db.js";
 
 describe("seat connections (R48)", () => {
   it("pings every connection, and closes one that answers no ping", async () => {
-    const server = await startServer({
+    const server = await startServer({ fixedLoad: QUIET,
       port: 0,
       testMode: true,
       databaseUrl: await freshDatabaseUrl(),
@@ -40,7 +41,7 @@ describe("seat connections (R48)", () => {
   });
 
   it("a connection that stops reading doesn't hold up its table", async () => {
-    const server = await startServer({ port: 0, testMode: true, databaseUrl: await freshDatabaseUrl() });
+    const server = await startServer({ fixedLoad: QUIET, port: 0, testMode: true, databaseUrl: await freshDatabaseUrl() });
     const t = await createTable(server.url, { seats: ["open", "open", "open", "open"], deck: makeDeck(), firstLeader: 0 });
     const seats = await Promise.all(t.seatTokens.map((tok) => SeatClient.connect(server.url, tok!)));
     await Promise.all(seats.map((s) => s.nextState()));
@@ -65,7 +66,7 @@ describe("connections to Postgres (R49)", () => {
     const name = "r49_" + randomBytes(4).toString("hex");
     const url = new URL(await freshDatabaseUrl());
     url.searchParams.set("application_name", name);
-    const server = await startServer({ port: 0, testMode: true, databaseUrl: url.toString() });
+    const server = await startServer({ fixedLoad: QUIET, port: 0, testMode: true, databaseUrl: url.toString() });
     const watcher = new pg.Client(baseDatabaseUrl());
     await watcher.connect();
     let most = 0;
@@ -93,7 +94,7 @@ describe("connections to Postgres (R49)", () => {
 describe("stopping and starting again in one process (R46)", () => {
   it("drains: 503 at /health, closes the seats with 1012, then stops; a new server takes the tables up", async () => {
     const url = await freshDatabaseUrl();
-    const first = await startServer({ port: 0, testMode: true, databaseUrl: url });
+    const first = await startServer({ fixedLoad: QUIET, port: 0, testMode: true, databaseUrl: url });
     const t = await createTable(first.url, { seats: ["open", "open", "open", "open"], deck: makeDeck(), firstLeader: 1, clockSeconds: 0.5 });
     const c = await SeatClient.connect(first.url, t.seatTokens[0]!);
     await c.nextState();
@@ -106,7 +107,7 @@ describe("stopping and starting again in one process (R46)", () => {
     expect((await c.waitClosed())!.code).toBe(1012);
     await draining;
 
-    const second = await startServer({ port: 0, testMode: true, databaseUrl: url });
+    const second = await startServer({ fixedLoad: QUIET, port: 0, testMode: true, databaseUrl: url });
     const again = await SeatClient.connect(second.url, t.seatTokens[0]!);
     const m = await again.nextState();
     // A full turn again, so the table waits for the leader only once its new time is up.

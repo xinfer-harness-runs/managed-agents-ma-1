@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import pg from "pg";
 import { startServer } from "../../src/server/app.js";
+import { QUIET } from "./server.js";
 import { migrate, openPool } from "../../src/server/db.js";
 import { makeDeck } from "../../src/rules/cards.js";
 import { SeatClient, createTable, post } from "./client.js";
@@ -20,7 +21,7 @@ describe("Postgres at DATABASE_URL (R14, R33)", () => {
 
   it("keeps each table's game state there, saved with every accepted move", async () => {
     const url = await freshDatabaseUrl();
-    const server = await startServer({ port: 0, testMode: true, databaseUrl: url });
+    const server = await startServer({ fixedLoad: QUIET, port: 0, testMode: true, databaseUrl: url });
     const t = await createTable(server.url, { seats: ["open", "bot", "bot", "bot"], deck: makeDeck(), firstLeader: 0 });
     const me = await SeatClient.connect(server.url, t.seatTokens[0]!);
     await me.nextState();

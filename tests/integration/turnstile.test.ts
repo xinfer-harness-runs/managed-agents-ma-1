@@ -1,5 +1,6 @@
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { startServer, type RunningServer } from "../../src/server/app.js";
+import { QUIET } from "./server.js";
 import { post } from "./client.js";
 import { newEmail } from "./accounts.js";
 import { freshDatabaseUrl } from "./db.js";
@@ -10,7 +11,7 @@ describe("Cloudflare Turnstile (R38)", () => {
   let verify: Awaited<ReturnType<typeof fakeSiteverify>>;
   beforeAll(async () => {
     verify = await fakeSiteverify();
-    server = await startServer({
+    server = await startServer({ fixedLoad: QUIET,
       port: 0,
       testMode: true,
       databaseUrl: await freshDatabaseUrl(),
@@ -52,7 +53,7 @@ describe("Cloudflare Turnstile (R38)", () => {
 
 describe("Turnstile when Cloudflare can't be reached", () => {
   it("answers 403", async () => {
-    const server = await startServer({
+    const server = await startServer({ fixedLoad: QUIET,
       port: 0,
       testMode: true,
       databaseUrl: await freshDatabaseUrl(),

@@ -310,3 +310,52 @@ Decisions made while building, newest last. For each: the date, the decision, an
   that a page sends at most 32 kbit/s and nothing in the silences, that Mute stops a person's voice at the other page
   while they still hear, that unmuting brings it back, that volume 0 sends nothing to the speakers, and that muting
   and the volume carry over to the table page, where the voice goes on.
+
+## 2026-12-11: Group 3, copies on one database
+
+- **Branch.** Group 3 is committed to `main` and pushed there, like the groups before: the session named no other
+  branch, and the kit's CI runs on pushes to `main`.
+- **One owner per table.** Each table's row has an `owner` (a copy's name) and an `epoch`. The owner runs the table from
+  memory, as one server did in group 2: it checks moves, runs the clock, deals and moves the bots and AI players. It
+  writes the table only with `WHERE owner = me AND epoch = mine`; when that writes nothing, another copy has taken the
+  table, and this copy drops it at once: no timers, no bots, no more messages, and its connections close with `1012`
+  so the pages reconnect (R68, R72). Each move is still saved as the whole table record (group 2's design), which
+  keeps one code path for one copy and for many.
+- **Heartbeats are leases.** Each copy writes a row in `copies` every second: name, address, `cpu`, `memory`, tables
+  and whether it is stopping. A copy whose heartbeat is older than 6 seconds (by the database's clock, so the copies'
+  clocks don't matter) has lost its tables: every second each copy takes up to 50 tables that have no owner or a lost
+  one, with a new epoch, and any copy takes such a table at once when a request or a connection for it arrives. The
+  seat whose turn it was gets a full turn from that moment, as after a restart in group 2. 6 seconds leaves room for
+  pages to come back within R67's 15 seconds, and is long enough that a copy under load doesn't lose its tables by a
+  late beat; a copy that does is safe anyway, because of the epoch.
+- **Each beat also checks** the epochs of the tables the copy runs, so a copy that wakes from a freeze drops the
+  tables other copies took before it acts on them (R72).
+- **Any copy answers any request (R50).** Requests about one table (`/api/tables/<id>/...`, `/test/tables/<id>/deck`,
+  `start` and `state`) are passed on over HTTP to the copy that runs the table, with the header `x-guandan-hop` so they
+  aren't passed on again. A seat's connection (`/ws`) and a page's voice (`/voice`) are passed on byte for byte: the
+  copy opens a TCP connection to the owner, sends it the upgrade request, and joins the two sockets. So the seat
+  protocol is exactly section 4.2's, every move goes out from one copy, close codes such as `4001` reach the client
+  unchanged, and the voice of one table meets in one relay. The `moved` message of section 4.2 is not used, but the
+  proxy honours `copy=` anyway.
+- **When the owner can't be reached** (killed, frozen, or its network gone), the copy holds the request or the
+  connection, and tries again every half second, for up to 15 seconds: until the owner answers, or its lease runs out
+  and this copy takes the table. So a page that reconnects early doesn't fail; it gets the table as soon as it goes on.
+  A copy closes the connections it passed on to a copy whose heartbeat is lost.
+- **Placement (R64).** A new table (`POST /api/tables`, `/api/bot-tables`, `/test/tables`) goes to the copy, among those
+  with a recent heartbeat that aren't stopping and aren't busy, with the fewest live tables as the database counts
+  them (a placed table is counted from the moment it is written), plus the tables this copy sent there in the last 3
+  seconds that may not be written yet. Ties stay on the copy that got the request. The request is passed on to that
+  copy, which makes the table. When every copy is busy: `503 {"error":"busy","message":"Every server is busy. Try
+  again shortly."}`.
+- **A copy's name** is `COPY_NAME`, or the host name (in Docker, the container's). Its address for the other copies is
+  `COPY_ADDRESS`, or `http://<its first non-loopback IPv4 address>:<PORT>`, which in Compose is the container's address
+  on the network.
+- **R70.** All connections to a seat end at the table's copy, so it closes the older one with `4001` when a newer one
+  arrives, and sends it nothing more. Group 1 allowed several; one test that used two connections with one seat token
+  now uses another seat for its watcher.
+- **SIGTERM (R67).** The copy answers `503` at `/health` and to every other request (with `x-guandan-stopping: 1`, so
+  the proxy tries another copy) and to new WebSocket upgrades, marks itself stopping in its heartbeat, finishes the
+  work under way, gives up its tables (owner none, epoch + 1), then closes its connections with `1012`. The pages
+  reconnect through the proxy, and the copy that gets them takes the tables at once.
+- **Startup.** A copy listens first and answers `503` until it has written its heartbeat and taken back the tables
+  that a copy of its name ran (a restart, as in R46); then `/health` answers `200`.

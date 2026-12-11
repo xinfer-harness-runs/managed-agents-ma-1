@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { startServer, type RunningServer } from "../../src/server/app.js";
-import { start } from "./server.js";
+import { start, QUIET } from "./server.js";
 import { SeatClient, post } from "./client.js";
 import { api, newEmail, signUp, signIn } from "./accounts.js";
 import { freshDatabaseUrl } from "./db.js";
@@ -151,7 +151,7 @@ describe("invitation emails (R39)", () => {
   let server: RunningServer;
   let offset = 0;
   beforeAll(async () => {
-    server = await startServer({
+    server = await startServer({ fixedLoad: QUIET,
       port: 0,
       testMode: true,
       databaseUrl: await freshDatabaseUrl(),
@@ -224,7 +224,7 @@ describe("invitations without an email provider", () => {
 describe("invitations with Turnstile and an email provider (R39)", () => {
   it("check that the sender is a person before sending", async () => {
     const verify = await fakeSiteverify();
-    const server = await startServer({
+    const server = await startServer({ fixedLoad: QUIET,
       port: 0,
       testMode: true,
       databaseUrl: await freshDatabaseUrl(),

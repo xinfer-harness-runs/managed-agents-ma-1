@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { startServer, type RunningServer } from "../../src/server/app.js";
-import { start } from "./server.js";
+import { start, QUIET } from "./server.js";
 import WebSocket from "ws";
 import { SeatClient, createTable } from "./client.js";
 import { api, signUp } from "./accounts.js";
@@ -56,12 +56,12 @@ describe("room voice is a setting of a private table (R54, R59)", () => {
 
   it("keeps the setting through a restart (R46)", async () => {
     const url = await freshDatabaseUrl();
-    let s = await startServer({ port: 0, testMode: false, databaseUrl: url });
+    let s = await startServer({ fixedLoad: QUIET, port: 0, testMode: false, databaseUrl: url });
     const mei = await signUp(s.url, { displayName: "Mei" });
     const t = await (await api(s.url, "POST", "/api/tables", mei.token, { private: true })).json();
     const t2 = await (await api(s.url, "POST", "/api/tables", mei.token, { private: true, roomVoice: false })).json();
     await s.close();
-    s = await startServer({ port: 0, testMode: false, databaseUrl: url });
+    s = await startServer({ fixedLoad: QUIET, port: 0, testMode: false, databaseUrl: url });
     try {
       expect((await (await api(s.url, "GET", "/api/tables/" + t.tableId, mei.token)).json()).roomVoice).toBe(true);
       expect((await (await api(s.url, "GET", "/api/tables/" + t2.tableId, mei.token)).json()).roomVoice).toBe(false);

@@ -19,16 +19,30 @@ export function sendJson(res: http.ServerResponse, status: number, body: unknown
   res.end(text);
 }
 
+const bodies = new WeakMap<http.IncomingMessage, Promise<Buffer>>();
+
+/** The request's body, read once: a request passed on to another copy may still be read here. */
+export function readRaw(req: http.IncomingMessage): Promise<Buffer> {
+  let body = bodies.get(req);
+  if (!body) {
+    body = (async () => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += (chunk as Buffer).length;
+        if (size > 1_000_000) throw new HttpError(413, "tooLarge", "The body is too large.");
+        chunks.push(chunk as Buffer);
+      }
+      return Buffer.concat(chunks);
+    })();
+    bodies.set(req, body);
+  }
+  return body;
+}
+
 /** The request's JSON body, as an object; an empty body reads as {}. */
 export async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > 1_000_000) throw new HttpError(413, "tooLarge", "The body is too large.");
-    chunks.push(chunk as Buffer);
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
+  const text = (await readRaw(req)).toString("utf8");
   if (!text.trim()) return {};
   let body: unknown;
   try {

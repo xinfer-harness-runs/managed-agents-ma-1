@@ -1,7 +1,8 @@
 import { randomBytes, randomInt } from "node:crypto";
+import os from "node:os";
 import { makeDeck, shuffle } from "../rules/cards.js";
 import { act, clockActions, dealHand, newMatch, pendingSeats, type Action, type GameState } from "../rules/game.js";
-import type { LobbyInfo, MatchSeat, SeatKind, Store, TableRecord } from "./store.js";
+import type { Acquired, LobbyInfo, MatchSeat, SeatKind, Store, TableRecord } from "./store.js";
 import { stateFor } from "./view.js";
 import { BotConn } from "./bot.js";
 import { AiConn, makeModel, type ModelPlayer } from "./ai.js";
@@ -11,7 +12,22 @@ export interface TableServiceOptions {
   aiModel?: string;
   /** Makes the model player for a model's name. */
   models?: (name: string) => ModelPlayer;
+  /** This copy's name (R63), which owns the tables it runs; the host name when missing. */
+  copy?: string;
+  /** How long a copy's heartbeat holds its tables (R67). */
+  leaseMs?: number;
 }
+
+/** R67: a copy whose heartbeat is older than this has lost its tables to the other copies. */
+export const LEASE_MS = 6000;
+
+/** Where a table runs: here, at another copy, or nowhere (an unknown table). */
+export type Place = { here: Runtime } | { owner: string; address: string | null } | null;
+
+/** WebSocket close code for a seat connection replaced by a newer one with the same token (R70). */
+export const CLOSE_REPLACED = 4001;
+/** WebSocket close code when the server stops or the table moves to another copy: the page reconnects (R46, R67). */
+export const CLOSE_RESTART = 1012;
 
 /** One connection to a seat: a WebSocket, or a bot in the server. */
 export interface Conn {
@@ -61,8 +77,14 @@ export interface CreateTable {
   lobby?: LobbyInfo;
 }
 
-interface Runtime {
+export interface Runtime {
   rec: TableRecord;
+  /** The table's epoch when this copy took it; it writes the table only at this epoch (R68). */
+  epoch: number;
+  /** When this copy took it, by performance.now(). */
+  since: number;
+  /** Set when another copy took the table: this copy does nothing more with it (R72). */
+  lost?: boolean;
   conns: Map<Conn, number>;
   clockTimer?: NodeJS.Timeout;
   dealTimer?: NodeJS.Timeout;
@@ -88,11 +110,17 @@ export class TableService {
   private runtimes = new Map<string, Runtime>();
 
   private models = new Map<string, ModelPlayer>();
+  private loading = new Map<string, Promise<Place>>();
+  readonly copy: string;
+  private leaseMs: number;
 
   constructor(
     private store: Store,
     private opts: TableServiceOptions = {},
-  ) {}
+  ) {
+    this.copy = opts.copy ?? os.hostname();
+    this.leaseMs = opts.leaseMs ?? LEASE_MS;
+  }
 
   private model(name: string): ModelPlayer {
     let m = this.models.get(name);
@@ -135,31 +163,27 @@ export class TableService {
       lobby: opts.lobby ?? null,
     };
     if (!rec.lobby) await this.recordMatch(rec);
-    await this.store.save(rec);
-    const rt = this.newRuntime(rec);
+    const rt = this.newRuntime(rec, await this.store.insertOwned(rec, this.copy));
     if (!rec.settings.test && (!rec.lobby || rec.lobby.started)) await this.exclusive(rt, () => this.deal(rt));
     return { tableId: id, matchId: rec.matchId, seatTokens: rec.seats.map((s) => s.token) };
   }
 
   private bindings = new Map<Conn, Runtime>();
 
-  /** Connects a seat by its token. False when the token is unknown. */
-  async connect(token: string, conn: Conn): Promise<boolean> {
-    const found = await this.store.findByToken(token);
-    const rt = found && (await this.runtime(found.tableId));
-    if (!found || !rt) return false;
-    this.attach(rt, found.seat, conn);
-    return true;
-  }
-
   /** The table and seat of a seat token, or null when it is unknown. */
-  async seatByToken(token: string): Promise<{ rec: TableRecord; seat: number } | null> {
-    const found = await this.store.findByToken(token);
-    const rt = found && (await this.runtime(found.tableId));
-    return found && rt ? { rec: rt.rec, seat: found.seat } : null;
+  findToken(token: string) {
+    return this.store.findByToken(token);
   }
 
-  private attach(rt: Runtime, seat: number, conn: Conn) {
+  /** Connects a seat of a table this copy runs. A newer connection to a seat closes the older one (R70). */
+  attach(rt: Runtime, seat: number, conn: Conn) {
+    if (rt.lost) return conn.close(CLOSE_RESTART, "the table moved");
+    for (const [other, s] of rt.conns) {
+      if (s !== seat || other instanceof BotConn || other instanceof AiConn) continue;
+      rt.conns.delete(other);
+      this.bindings.delete(other);
+      other.close(CLOSE_REPLACED, "a newer connection took the seat");
+    }
     rt.conns.set(conn, seat);
     this.bindings.set(conn, rt);
     conn.send(JSON.stringify(stateFor(rt.rec, seat, Date.now())));
@@ -188,8 +212,12 @@ export class TableService {
     });
   }
 
-  /** Sets the turn clock, saves the table and sends every connected seat its new state. */
+  /**
+   * Sets the turn clock, saves the table and sends every connected seat its new state. The table is saved only at
+   * this copy's epoch: when another copy took it, this copy lets it go and sends nothing (R68, R72).
+   */
   private async changed(rt: Runtime) {
+    if (rt.lost) return;
     const rec = rt.rec;
     const now = Date.now();
     const key = clockKey(rec.game);
@@ -198,7 +226,7 @@ export class TableService {
       rec.deadline = key === null ? null : now + rec.settings.clockSeconds * 1000;
     }
     rec.version += 1;
-    await this.store.save(rec);
+    if (!(await this.store.saveOwned(rec, this.copy, rt.epoch))) return this.lose(rt);
     for (const [conn, seat] of rt.conns) conn.send(JSON.stringify(stateFor(rec, seat, now)));
     this.schedule(rt);
   }
@@ -265,15 +293,82 @@ export class TableService {
   }
 
   private async runtime(id: string): Promise<Runtime | null> {
-    const known = this.runtimes.get(id);
-    if (known) return known;
-    const rec = await this.store.get(id);
-    if (!rec) return null;
-    return this.runtimes.get(id) ?? this.newRuntime(rec);
+    const place = await this.place(id);
+    return place && "here" in place ? place.here : null;
   }
 
-  private newRuntime(rec: TableRecord): Runtime {
-    const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve(), bots: new Set() };
+  /**
+   * Where a table runs. A table this copy doesn't run yet, it takes when the table has no owner, or its owner's
+   * heartbeat is old (R67); otherwise the answer names the owner.
+   */
+  async place(id: string): Promise<Place> {
+    const known = this.runtimes.get(id);
+    if (known) return { here: known };
+    let p = this.loading.get(id);
+    if (!p) {
+      p = this.store.acquire(id, this.copy, this.leaseMs).then((got) => {
+        if (!got || !("rec" in got)) return got;
+        return { here: this.runtimes.get(id) ?? this.takeUp(got) };
+      });
+      this.loading.set(id, p);
+      void p.finally(() => this.loading.delete(id)).catch(() => undefined);
+    }
+    return p;
+  }
+
+  /** The tables this copy runs whose match isn't over. */
+  count(): number {
+    let n = 0;
+    for (const rt of this.runtimes.values()) if (rt.rec.game.phase !== "matchOver") n += 1;
+    return n;
+  }
+
+  has(id: string) {
+    return this.runtimes.has(id);
+  }
+
+  /**
+   * Runs a table another copy ran, or this copy before it started again. The seat whose turn it was gets a full turn,
+   * counted from now (R46, R67).
+   */
+  takeUp({ rec, epoch }: Acquired): Runtime {
+    rec.clockKey = clockKey(rec.game);
+    rec.deadline = rec.clockKey === null ? null : Date.now() + rec.settings.clockSeconds * 1000;
+    if (rec.timeout?.action === "wait") rec.timeout = null;
+    const rt = this.newRuntime(rec, epoch);
+    this.schedule(rt);
+    return rt;
+  }
+
+  /** Lets go of a table another copy took: no more timers, bots or messages; its connections close and reconnect. */
+  lose(rt: Runtime) {
+    if (rt.lost) return;
+    rt.lost = true;
+    clearTimeout(rt.clockTimer);
+    clearTimeout(rt.dealTimer);
+    if (this.runtimes.get(rt.rec.id) === rt) this.runtimes.delete(rt.rec.id);
+    for (const conn of rt.conns.keys()) {
+      this.bindings.delete(conn);
+      if (conn instanceof BotConn || conn instanceof AiConn) conn.stop();
+      else conn.close(CLOSE_RESTART, "the table moved");
+    }
+    rt.conns.clear();
+  }
+
+  /** Lets go of every table whose epoch in the database isn't this copy's any more (R72). */
+  verify(owned: Record<string, number>, before: number) {
+    for (const rt of [...this.runtimes.values()]) {
+      if (rt.since < before && rt.rec.game.phase !== "matchOver" && owned[rt.rec.id] !== rt.epoch) this.lose(rt);
+    }
+  }
+
+  /** Lets go of every table, as the copy stops (R67). */
+  loseAll() {
+    for (const rt of [...this.runtimes.values()]) this.lose(rt);
+  }
+
+  private newRuntime(rec: TableRecord, epoch: number): Runtime {
+    const rt: Runtime = { rec, epoch, since: performance.now(), conns: new Map(), queue: Promise.resolve(), bots: new Set() };
     this.runtimes.set(rec.id, rt);
     this.seatBots(rt);
     return rt;
@@ -328,7 +423,10 @@ export class TableService {
     if (!rt) return "notFound";
     return this.exclusive(rt, async () => {
       rt.rec.nextDeck = deck;
-      await this.store.save(rt.rec);
+      if (!(await this.store.saveOwned(rt.rec, this.copy, rt.epoch))) {
+        this.lose(rt);
+        return "notFound" as const;
+      }
       return "ok" as const;
     });
   }
@@ -360,14 +458,12 @@ export class TableService {
    * The seat whose turn it was gets a full turn, counted from now (R46).
    */
   async resume() {
-    const now = Date.now();
-    for (const rec of await this.store.live()) {
-      if (this.runtimes.has(rec.id)) continue;
-      rec.clockKey = clockKey(rec.game);
-      rec.deadline = rec.clockKey === null ? null : now + rec.settings.clockSeconds * 1000;
-      if (rec.timeout?.action === "wait") rec.timeout = null;
-      this.schedule(this.newRuntime(rec));
-    }
+    for (const got of await this.store.claimOwn(this.copy)) if (!this.runtimes.has(got.rec.id)) this.takeUp(got);
+  }
+
+  /** The tables this copy runs, for sending their connections away. */
+  all(): Runtime[] {
+    return [...this.runtimes.values()];
   }
 
   /** Waits until no table has work running. */

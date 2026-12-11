@@ -1,4 +1,7 @@
 import http from "node:http";
+import os from "node:os";
+import type net from "node:net";
+import type { Duplex } from "node:stream";
 import fs from "node:fs/promises";
 import nodePath from "node:path";
 import type { AddressInfo } from "node:net";
@@ -6,9 +9,12 @@ import { isFullDeck } from "../rules/cards.js";
 import { parseRank } from "../rules/cards.js";
 import { MemoryStore } from "./store.js";
 import { PgStore } from "./pgstore.js";
-import { TableService, type CreateTable, type Conn } from "./tables.js";
+import { CLOSE_RESTART, LEASE_MS, TableService, type CreateTable, type Conn, type Place, type Runtime } from "./tables.js";
+import { Cluster } from "./cluster.js";
+import { LoadMeter } from "./load.js";
+import { HOP_HEADER, forwardRequest, pipeUpgrade } from "./relay.js";
 import { WebSocketServer, type WebSocket } from "ws";
-import { HttpError, badRequest, bearer, readJson, sendJson } from "./http.js";
+import { HttpError, badRequest, bearer, readJson, readRaw, sendJson } from "./http.js";
 import { AccountService } from "./accounts.js";
 import { Lobby } from "./lobby.js";
 import { makeModel } from "./ai.js";
@@ -47,6 +53,16 @@ export interface ServerOptions {
   anthropicApiKey?: string;
   pingIntervalMs?: number;
   deadAfterMs?: number;
+  /** This copy's name (R63); the host name when missing. */
+  copyName?: string;
+  /** Where the other copies reach this one; this machine's address and the port when missing. */
+  copyAddress?: string;
+  /** How long a heartbeat holds a copy's tables (R67). */
+  leaseMs?: number;
+  /** How often a copy writes its heartbeat. */
+  beatMs?: number;
+  /** A load to report instead of the measured one, for tests that share a busy machine. */
+  fixedLoad?: { cpu: number; memory: number };
 }
 
 export interface RunningServer {
@@ -67,6 +83,23 @@ const MAX_BUFFERED = 4 * 1024 * 1024;
 const MAX_VOICE_BUFFERED = 64 * 1024;
 /** On SIGTERM, how long /health answers 503 before the server stops listening. */
 const DRAIN_GRACE_MS = 1000;
+/** How long a copy holds a request or a seat connection for a table whose copy can't be reached (R67). */
+const HOLD_MS = 15_000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** This machine's address that other machines reach, such as a container's address in its network. */
+function machineAddress(): string {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) if (a.family === "IPv4" && !a.internal) return a.address;
+  }
+  return "127.0.0.1";
+}
+
+/** Requests that make a table, which go to a copy that isn't busy (R64). */
+const CREATE = /^\/(?:api\/tables|api\/bot-tables|test\/tables)$/;
+/** Requests about one table, which its copy serves. */
+const ONE_TABLE = /^\/(?:api\/tables\/([^/]+)(?:\/.*)?|test\/tables\/([^/]+)\/(?:deck|start|state))$/;
 
 
 const TYPES: Record<string, string> = {
@@ -161,10 +194,18 @@ function parseTestTable(body: Record<string, unknown>): CreateTable {
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const store = opts.databaseUrl ? await PgStore.open(opts.databaseUrl) : new MemoryStore();
+  const copy = opts.copyName ?? os.hostname();
+  const leaseMs = opts.leaseMs ?? LEASE_MS;
   const tables = new TableService(store, {
     aiModel: opts.aiModel,
     models: (name) => makeModel(name, { apiKey: opts.anthropicApiKey }),
+    copy,
+    leaseMs,
   });
+  const meter = new LoadMeter();
+  if (opts.fixedLoad) meter.override(opts.fixedLoad);
+  let cluster: Cluster | null = null;
+  let ready = false;
   const mailer = opts.email ? makeMailer(opts.email) : null;
   const accounts = new AccountService(store, { mailer, turnstile: opts.turnstile ?? null, clock: opts.clock ?? Date.now });
   const ok = { status: 200, body: { ok: true } };
@@ -229,11 +270,45 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const path = url.pathname;
     const method = req.method ?? "GET";
     if (path === "/health" && method === "GET") {
-      return draining ? sendJson(res, 503, { ok: false, error: "stopping" }) : sendJson(res, 200, { ok: true });
+      if (draining || !ready) return sendJson(res, 503, { ok: false, copy, error: draining ? "stopping" : "starting" });
+      return sendJson(res, 200, { ok: true, copy, cpu: meter.cpu(), memory: meter.memory(), tables: tables.count() });
+    }
+    if (draining || !ready) {
+      res.setHeader("x-guandan-stopping", "1");
+      return sendJson(res, 503, { error: "unavailable", message: "This server is stopping. Try again." });
+    }
+    if (path.startsWith("/test/") && !opts.testMode) return sendJson(res, 404, { error: "notFound" });
+    const hop = req.headers[HOP_HEADER] !== undefined;
+
+    // A table's requests go to the copy that runs it (R50).
+    const one = ONE_TABLE.exec(path);
+    if (one && (await passOn(decodeURIComponent(one[1] ?? one[2]), req, res, hop))) return;
+    // A new table goes to a copy that isn't busy (R64, R65).
+    if (method === "POST" && CREATE.test(path) && !hop) {
+      const target = await cluster!.place();
+      if (!target) {
+        return sendJson(res, 503, { error: "busy", message: "Every server is busy. Try again shortly." });
+      }
+      if (target.name !== copy && (await forwardRequest(req, res, target.address, await readRaw(req)))) {
+        cluster!.placed(target.name);
+        return;
+      }
     }
 
     if (path.startsWith("/test/")) {
-      if (!opts.testMode) return sendJson(res, 404, { error: "notFound" });
+      const where = /^\/test\/tables\/([^/]+)$/.exec(path);
+      if (where && method === "GET") {
+        const place = await tables.place(decodeURIComponent(where[1]));
+        if (!place) return sendJson(res, 404, { error: "notFound" });
+        return sendJson(res, 200, { copy: "here" in place ? copy : place.owner });
+      }
+      if (path === "/test/load" && method === "POST") {
+        const body = await readJson(req);
+        const load = typeof body.cpu === "number" && typeof body.memory === "number" ? { cpu: body.cpu, memory: body.memory } : null;
+        meter.override(load);
+        await cluster!.beat();
+        return sendJson(res, 200, { ok: true });
+      }
       if (path === "/test/tables" && method === "POST") {
         const created = await tables.create(parseTestTable(await readJson(req)));
         return sendJson(res, 200, created);
@@ -272,6 +347,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     sendJson(res, 404, { error: "notFound" });
   }
 
+  /**
+   * Passes a request about a table on to the copy that runs it. When that copy can't be reached, waits until it
+   * can, or until this copy takes the table. False when this copy runs the table, or it is unknown.
+   */
+  async function passOn(id: string, req: http.IncomingMessage, res: http.ServerResponse, hop: boolean): Promise<boolean> {
+    const until = Date.now() + HOLD_MS;
+    for (;;) {
+      const place = await tables.place(id);
+      if (!place || "here" in place) return false;
+      if (place.address && !hop && (await forwardRequest(req, res, place.address, await readRaw(req)))) return true;
+      if (Date.now() > until) {
+        sendJson(res, 503, { error: "unavailable", message: "The table's server can't be reached. Try again." });
+        return true;
+      }
+      await sleep(500);
+    }
+  }
+
   const server = http.createServer((req, res) => {
     route(req, res).catch((err) => {
       if (err instanceof HttpError) return sendJson(res, err.status, { error: err.code, message: err.message });
@@ -280,16 +373,67 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   });
   const wss = new WebSocketServer({ noServer: true });
+  /** Connections passed on to other copies, by the copy, so they close when that copy is lost (R72). */
+  const piped = new Map<string, Set<net.Socket>>();
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    if ((url.pathname !== "/ws" && url.pathname !== "/voice") || draining) return socket.destroy();
-    const token = url.searchParams.get("token") ?? "";
-    wss.handleUpgrade(req, socket, head, (ws) => (url.pathname === "/ws" ? onSeatSocket(ws, token) : onVoiceSocket(ws, token)));
+    upgrade(req, socket, head).catch((err) => {
+      console.error(err);
+      socket.destroy();
+    });
   });
+
+  /**
+   * A seat's connection (section 4.2) or a page's voice may reach any copy (R50). The copy that runs the table serves
+   * it; another copy passes it on. When the table's copy can't be reached, this copy holds the connection until it
+   * takes the table or the copy answers again (R67).
+   */
+  async function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer) {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname !== "/ws" && url.pathname !== "/voice") return socket.destroy();
+    if (draining || !ready) {
+      return socket.end("HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+    }
+    const token = url.searchParams.get("token") ?? "";
+    const found = await tables.findToken(token);
+    let place: Place = found ? await tables.place(found.tableId) : null;
+    if (found && place && !("here" in place) && place.address && req.headers[HOP_HEADER] === undefined) {
+      const up = await pipeUpgrade(req, socket, head, place.address);
+      if (up) {
+        const owner = place.owner;
+        if (!piped.has(owner)) piped.set(owner, new Set());
+        piped.get(owner)!.add(up);
+        up.on("close", () => piped.get(owner)?.delete(up));
+        return;
+      }
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      let closed = false;
+      ws.on("close", () => (closed = true));
+      const where = (async (): Promise<{ rt: Runtime; seat: number } | null> => {
+        const until = Date.now() + HOLD_MS;
+        while (found && place && !("here" in place)) {
+          if (closed) return null;
+          if (Date.now() > until || draining) {
+            ws.close(CLOSE_RESTART, "try again");
+            return null;
+          }
+          await sleep(500);
+          place = await tables.place(found.tableId);
+        }
+        if (!found || !place || !("here" in place)) {
+          ws.close(4004, "unknown token");
+          return null;
+        }
+        return { rt: place.here, seat: found.seat };
+      })();
+      if (url.pathname === "/ws") onSeatSocket(ws, where);
+      else onVoiceSocket(ws, where);
+    });
+  }
 
   const voice = new VoiceRelay();
   /** Room voice (R56): a page at a table with room voice sends and gets voice packets on /voice?token=<seatToken>. */
-  function onVoiceSocket(ws: WebSocket, token: string) {
+  function onVoiceSocket(ws: WebSocket, where: Promise<{ rt: Runtime; seat: number } | null>) {
     const heard = () => lastHeard.set(ws, Date.now());
     heard();
     ws.on("pong", heard);
@@ -308,12 +452,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       heard();
       if (joined && isBinary) voice.relay(conn, data as Buffer);
     });
-    tables.seatByToken(token).then((found) => {
-      if (closed) return;
-      if (!found) return ws.close(4004, "unknown token");
+    where.then((found) => {
+      if (closed || !found) return;
+      const rec = found.rt.rec;
       // Only people on the web pages speak: bots, AI players and test tables have no room voice (R61).
-      if (!hasRoomVoice(found.rec) || found.rec.seats[found.seat].kind !== "user") return ws.close(4003, "no room voice");
-      voice.join(conn, found.rec.id, found.seat);
+      if (!hasRoomVoice(rec) || rec.seats[found.seat].kind !== "user") return ws.close(4003, "no room voice");
+      voice.join(conn, rec.id, found.seat);
       joined = true;
       ws.send(JSON.stringify({ type: "voice", seat: found.seat }));
     });
@@ -328,7 +472,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }, opts.pingIntervalMs ?? PING_INTERVAL_MS);
 
-  function onSeatSocket(ws: WebSocket, token: string) {
+  function onSeatSocket(ws: WebSocket, where: Promise<{ rt: Runtime; seat: number } | null>) {
     const heard = () => lastHeard.set(ws, Date.now());
     heard();
     ws.on("pong", heard);
@@ -341,25 +485,48 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       close: (code, reason) => ws.close(code, reason),
     };
     // Messages that come before the seat is known wait for it.
-    let ready: Promise<boolean> = tables.connect(token, conn);
+    let attached: Promise<boolean> = where.then((found) => {
+      if (!found || ws.readyState !== ws.OPEN) return false;
+      tables.attach(found.rt, found.seat, conn);
+      return true;
+    });
     ws.on("message", (data) => {
       heard();
-      ready = ready.then(async (ok) => {
+      attached = attached.then(async (ok) => {
         if (ok) await tables.receive(conn, String(data));
         return ok;
       });
     });
     ws.on("close", () => tables.disconnect(conn));
-    ready.then((ok) => {
-      if (!ok) ws.close(4004, "unknown token");
-    });
   }
 
   let draining = false;
-  await tables.resume();
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   const port = (server.address() as AddressInfo).port;
+  cluster = new Cluster(store, tables, meter, {
+    name: copy,
+    address: opts.copyAddress ?? "http://" + machineAddress() + ":" + port,
+    leaseMs,
+    beatMs: opts.beatMs,
+  });
+  // A copy that is lost closes the connections passed on to it, so the pages reconnect (R72).
+  cluster.onBeat((alive) => {
+    for (const [owner, sockets] of piped) {
+      if (alive.has(owner)) continue;
+      for (const s of sockets) s.destroy();
+      piped.delete(owner);
+    }
+  });
+  try {
+    await cluster.start();
+  } catch (err) {
+    server.close();
+    if (store instanceof PgStore) await store.close();
+    throw err;
+  }
+  ready = true;
   const close = async () => {
+    cluster!.stop();
     clearInterval(pinger);
     await new Promise<void>((resolve) => {
       tables.close();
@@ -376,11 +543,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     close,
     drain: async () => {
       draining = true;
-      // Pages reconnect by themselves (R46); 1012 says the server restarts.
-      for (const ws of wss.clients) ws.close(1012, "restarting");
+      // The other copies place no more tables here, and take this copy's tables at once (R67).
+      cluster!.stopping = true;
+      cluster!.stop();
+      await cluster!.beat().catch(() => undefined);
       tables.close();
       await tables.idle();
-      await new Promise((r) => setTimeout(r, DRAIN_GRACE_MS));
+      await store.release(copy).catch((err) => console.error("release:", err.message));
+      // Pages reconnect by themselves (R46), and reach the copies that run the tables now.
+      tables.loseAll();
+      for (const ws of wss.clients) ws.close(CLOSE_RESTART, "restarting");
+      for (const sockets of piped.values()) for (const s of sockets) s.destroy();
+      await sleep(DRAIN_GRACE_MS);
       await close();
     },
   };
