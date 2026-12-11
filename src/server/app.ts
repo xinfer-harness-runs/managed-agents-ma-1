@@ -14,7 +14,8 @@ import { Lobby } from "./lobby.js";
 import { makeModel } from "./ai.js";
 import { TestMailer, makeMailer, type EmailSettings } from "./mail.js";
 import type { TurnstileSettings } from "./turnstile.js";
-import type { User } from "./store.js";
+import { hasRoomVoice, type User } from "./store.js";
+import { VoiceRelay, type VoiceConn } from "./voice.js";
 
 /** One call of the HTTP interfaces under /api/. */
 interface Route {
@@ -62,6 +63,8 @@ export const PING_INTERVAL_MS = 15_000;
 export const DEAD_AFTER_MS = 60_000;
 /** A connection that stops reading is closed once this much waits to be sent to it, so it holds up nothing. */
 const MAX_BUFFERED = 4 * 1024 * 1024;
+/** Voice for a page that reads too slowly is dropped rather than queued: it is live. */
+const MAX_VOICE_BUFFERED = 64 * 1024;
 /** On SIGTERM, how long /health answers 503 before the server stops listening. */
 const DRAIN_GRACE_MS = 1000;
 
@@ -279,9 +282,42 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const wss = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (url.pathname !== "/ws" || draining) return socket.destroy();
-    wss.handleUpgrade(req, socket, head, (ws) => onSeatSocket(ws, url.searchParams.get("token") ?? ""));
+    if ((url.pathname !== "/ws" && url.pathname !== "/voice") || draining) return socket.destroy();
+    const token = url.searchParams.get("token") ?? "";
+    wss.handleUpgrade(req, socket, head, (ws) => (url.pathname === "/ws" ? onSeatSocket(ws, token) : onVoiceSocket(ws, token)));
   });
+
+  const voice = new VoiceRelay();
+  /** Room voice (R56): a page at a table with room voice sends and gets voice packets on /voice?token=<seatToken>. */
+  function onVoiceSocket(ws: WebSocket, token: string) {
+    const heard = () => lastHeard.set(ws, Date.now());
+    heard();
+    ws.on("pong", heard);
+    const conn: VoiceConn = {
+      send: (data) => {
+        if (ws.readyState === ws.OPEN && ws.bufferedAmount < MAX_VOICE_BUFFERED) ws.send(data, { binary: true });
+      },
+    };
+    let joined = false;
+    let closed = false;
+    ws.on("close", () => {
+      closed = true;
+      voice.leave(conn);
+    });
+    ws.on("message", (data, isBinary) => {
+      heard();
+      if (joined && isBinary) voice.relay(conn, data as Buffer);
+    });
+    tables.seatByToken(token).then((found) => {
+      if (closed) return;
+      if (!found) return ws.close(4004, "unknown token");
+      // Only people on the web pages speak: bots, AI players and test tables have no room voice (R61).
+      if (!hasRoomVoice(found.rec) || found.rec.seats[found.seat].kind !== "user") return ws.close(4003, "no room voice");
+      voice.join(conn, found.rec.id, found.seat);
+      joined = true;
+      ws.send(JSON.stringify({ type: "voice", seat: found.seat }));
+    });
+  }
 
   const lastHeard = new WeakMap<WebSocket, number>();
   const pinger = setInterval(() => {

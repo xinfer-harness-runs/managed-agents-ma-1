@@ -152,6 +152,13 @@ export class TableService {
     return true;
   }
 
+  /** The table and seat of a seat token, or null when it is unknown. */
+  async seatByToken(token: string): Promise<{ rec: TableRecord; seat: number } | null> {
+    const found = await this.store.findByToken(token);
+    const rt = found && (await this.runtime(found.tableId));
+    return found && rt ? { rec: rt.rec, seat: found.seat } : null;
+  }
+
   private attach(rt: Runtime, seat: number, conn: Conn) {
     rt.conns.set(conn, seat);
     this.bindings.set(conn, rt);

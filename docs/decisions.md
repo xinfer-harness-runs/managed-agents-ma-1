@@ -232,3 +232,23 @@ Decisions made while building, newest last. For each: the date, the decision, an
   bots and test tables (section 4.3) never do, so the test setup interface keeps its behaviour.
 - **The pages learn it** from `roomVoice` in `GET /api/tables/<id>` and from an extra field `roomVoice` in the state
   message, next to the other extra fields; the fields of section 4.2 are unchanged.
+
+## 2026-12-11: Room voice, the relay
+
+- **How voice travels.** Each page at a table with room voice opens a second WebSocket on the server's one port,
+  `/voice?token=<seatToken>`, next to the seat protocol's `/ws`, which stays exactly as section 4.2 says. A
+  WebSocket passes any proxy that passes WebSocket traffic, and works between any two networks, because both pages
+  only talk to the server. Peer-to-peer WebRTC was not chosen: it needs STUN and TURN servers and UDP to cross
+  networks, which a proxy for HTTPS and WebSocket only doesn't carry.
+- **The relay** (`src/server/voice.ts`) passes each binary message from a page to every other page seated at the same
+  table, with one byte in front: the sender's seat. It never sends a page its own voice. It keeps nothing: no voice
+  is recorded or stored (a non-goal), and a restart only makes the pages reconnect.
+- **Who joins.** Only a seat token of a person's seat (`kind: "user"`) at a table with room voice. The connection is
+  closed with `4004` for an unknown token, as on `/ws`, and `4003` for a table without room voice. Bots and AI
+  players have no seat token; an outside program connects to `/ws` only, so it never hears or speaks (R61). Once a
+  page has joined, the server sends it the text message `{"type":"voice","seat":<seat>}`, so it knows it is heard.
+- **Limits.** The relay drops a message larger than 400 bytes (an Opus packet of 60 ms at 32 kbit/s is 240), and
+  whatever a page sends beyond 32 kbit/s (a bucket of 4000 bytes that refills at 4000 bytes a second). Voice to a page
+  that reads too slowly (64 KB waiting) is dropped, not queued: it is live.
+- **Pings and stopping.** Voice connections are pinged and ended like seat connections (R48), and closed with
+  `1012` on SIGTERM, so pages reconnect.
