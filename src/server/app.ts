@@ -3,7 +3,8 @@ import type { AddressInfo } from "node:net";
 import { isFullDeck } from "../rules/cards.js";
 import { parseRank } from "../rules/cards.js";
 import { MemoryStore } from "./store.js";
-import { TableService, type CreateTable } from "./tables.js";
+import { TableService, type CreateTable, type Conn } from "./tables.js";
+import { WebSocketServer, type WebSocket } from "ws";
 
 export interface ServerOptions {
   port: number;
@@ -134,6 +135,34 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!res.headersSent) sendJson(res, 500, { error: "internal" });
     });
   });
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname !== "/ws") return socket.destroy();
+    wss.handleUpgrade(req, socket, head, (ws) => onSeatSocket(ws, url.searchParams.get("token") ?? ""));
+  });
+
+  function onSeatSocket(ws: WebSocket, token: string) {
+    const conn: Conn = {
+      send: (text) => {
+        if (ws.readyState === ws.OPEN) ws.send(text);
+      },
+      close: (code, reason) => ws.close(code, reason),
+    };
+    // Messages that come before the seat is known wait for it.
+    let ready: Promise<boolean> = tables.connect(token, conn);
+    ws.on("message", (data) => {
+      ready = ready.then(async (ok) => {
+        if (ok) await tables.receive(conn, String(data));
+        return ok;
+      });
+    });
+    ws.on("close", () => tables.disconnect(conn));
+    ready.then((ok) => {
+      if (!ok) ws.close(4004, "unknown token");
+    });
+  }
+
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   const port = (server.address() as AddressInfo).port;
   return {
@@ -142,6 +171,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     close: () =>
       new Promise<void>((resolve) => {
         tables.close();
+        for (const ws of wss.clients) ws.terminate();
         server.closeAllConnections();
         server.close(() => resolve());
       }),

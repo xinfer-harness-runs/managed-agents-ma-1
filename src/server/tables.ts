@@ -1,7 +1,43 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { makeDeck, shuffle } from "../rules/cards.js";
-import { dealHand, newMatch } from "../rules/game.js";
+import { act, dealHand, newMatch, type Action } from "../rules/game.js";
 import type { SeatKind, TableRecord, TableStore } from "./store.js";
+import { stateFor } from "./view.js";
+
+/** One connection to a seat: a WebSocket, or a bot in the server. */
+export interface Conn {
+  send(text: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+type Parsed = { action: Action } | { error: "badMessage"; message: string };
+
+/** Reads a seat's message (section 4.2). Card codes are checked by the rules, after the turn. */
+export function parseMessage(raw: string): Parsed {
+  let msg: unknown;
+  try {
+    msg = JSON.parse(raw);
+  } catch {
+    return { error: "badMessage", message: "The message isn't JSON." };
+  }
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) {
+    return { error: "badMessage", message: "The message must be a JSON object." };
+  }
+  const m = msg as Record<string, unknown>;
+  switch (m.type) {
+    case "play":
+      if (!Array.isArray(m.cards)) return { error: "badMessage", message: "A play needs \"cards\", a list of card codes." };
+      return { action: { type: "play", cards: m.cards as string[] } };
+    case "pass":
+      return { action: { type: "pass" } };
+    case "tribute":
+    case "returnTribute":
+      if (m.card === undefined) return { error: "badMessage", message: "This message needs \"card\"." };
+      return { action: { type: m.type, card: m.card as string } };
+    default:
+      return { error: "badMessage", message: "Unknown message type." };
+  }
+}
 
 export interface CreateTable {
   seats: { kind: SeatKind; name?: string | null; userId?: string }[];
@@ -17,6 +53,7 @@ export interface CreateTable {
 
 interface Runtime {
   rec: TableRecord;
+  conns: Map<Conn, number>;
   /** Serializes the work on one table. */
   queue: Promise<unknown>;
 }
@@ -56,8 +93,55 @@ export class TableService {
       clockKey: null,
     };
     await this.store.save(rec);
-    this.runtimes.set(id, { rec, queue: Promise.resolve() });
+    this.runtimes.set(id, { rec, conns: new Map(), queue: Promise.resolve() });
     return { tableId: id, matchId: rec.matchId, seatTokens: rec.seats.map((s) => s.token) };
+  }
+
+  private bindings = new Map<Conn, Runtime>();
+
+  /** Connects a seat by its token. False when the token is unknown. */
+  async connect(token: string, conn: Conn): Promise<boolean> {
+    const found = await this.store.findByToken(token);
+    const rt = found && (await this.runtime(found.tableId));
+    if (!found || !rt) return false;
+    this.attach(rt, found.seat, conn);
+    return true;
+  }
+
+  private attach(rt: Runtime, seat: number, conn: Conn) {
+    rt.conns.set(conn, seat);
+    this.bindings.set(conn, rt);
+    conn.send(JSON.stringify(stateFor(rt.rec, seat, Date.now())));
+  }
+
+  disconnect(conn: Conn) {
+    const rt = this.bindings.get(conn);
+    if (!rt) return;
+    rt.conns.delete(conn);
+    this.bindings.delete(conn);
+  }
+
+  /** A message from a connected seat. */
+  async receive(conn: Conn, raw: string): Promise<void> {
+    const rt = this.bindings.get(conn);
+    if (!rt) return;
+    const seat = rt.conns.get(conn)!;
+    const parsed = parseMessage(raw);
+    if ("error" in parsed) return sendError(conn, parsed.error, parsed.message);
+    await this.exclusive(rt, async () => {
+      const result = act(rt.rec.game, seat, parsed.action);
+      if (!result.ok) return sendError(conn, result.code, result.message);
+      rt.rec.game = result.state;
+      rt.rec.timeout = null;
+      await this.changed(rt);
+    });
+  }
+
+  /** Saves the table and sends every connected seat its new state. */
+  private async changed(rt: Runtime) {
+    await this.store.save(rt.rec);
+    const now = Date.now();
+    for (const [conn, seat] of rt.conns) conn.send(JSON.stringify(stateFor(rt.rec, seat, now)));
   }
 
   private async runtime(id: string): Promise<Runtime | null> {
@@ -65,7 +149,7 @@ export class TableService {
     if (known) return known;
     const rec = await this.store.get(id);
     if (!rec) return null;
-    const rt = { rec, queue: Promise.resolve() };
+    const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve() };
     this.runtimes.set(id, rt);
     return rt;
   }
@@ -106,8 +190,12 @@ export class TableService {
     const leader = rec.firstLeader ?? randomInt(4);
     rec.game = dealHand(rec.game, deck, leader);
     rec.timeout = null;
-    await this.store.save(rec);
+    await this.changed(rt);
   }
 
   close() {}
+}
+
+function sendError(conn: Conn, code: string, message: string) {
+  conn.send(JSON.stringify({ type: "error", code, message }));
 }
