@@ -159,7 +159,64 @@ export interface MatchStore {
   getMatch(id: string): Promise<MatchRecord | null>;
 }
 
-export type Store = TableStore & AccountStore & InvitationStore & MatchStore;
+/** A copy's heartbeat (R63): also its lease on the tables it runs. */
+export interface CopyBeat {
+  name: string;
+  /** Where the other copies reach it, such as `http://10.0.0.5:3000`. */
+  address: string;
+  cpu: number;
+  memory: number;
+  tables: number;
+  /** Set from SIGTERM on: it takes no new tables. */
+  stopping: boolean;
+}
+
+/** A table this copy now runs, with the epoch its writes must carry. */
+export interface Acquired {
+  rec: TableRecord;
+  epoch: number;
+}
+
+/** Where a table is run, as far as the database knows. */
+export interface Location {
+  owner: string | null;
+  address: string | null;
+  /** The owner's heartbeat is recent. */
+  alive: boolean;
+  live: boolean;
+}
+
+/**
+ * Several copies on one database (R50, R67, R68): each table has one owner and an epoch. A copy writes a table only at
+ * its epoch, so a copy that has lost a table can't write it any more.
+ */
+export interface ClusterStore {
+  beat(c: CopyBeat): Promise<void>;
+  /** The copies whose heartbeat is younger than the lease. */
+  copies(leaseMs: number): Promise<CopyBeat[]>;
+  /** Writes a new table, owned by `owner` at epoch 1. */
+  insertOwned(t: TableRecord, owner: string): Promise<number>;
+  /** Writes a table when `owner` still owns it at `epoch`; false when it doesn't. */
+  saveOwned(t: TableRecord, owner: string, epoch: number): Promise<boolean>;
+  locate(id: string, leaseMs: number): Promise<Location | null>;
+  /**
+   * Takes a table, with a new epoch, when it has no owner, its owner's heartbeat is older than the lease, or `me`
+   * owns it. Otherwise answers its owner; null for an unknown table.
+   */
+  acquire(id: string, me: string, leaseMs: number): Promise<Acquired | { owner: string; address: string | null } | null>;
+  /** Takes back the live tables a copy of the same name ran before it started again. */
+  claimOwn(me: string): Promise<Acquired[]>;
+  /** Takes up to `max` live tables that have no owner or whose owner's heartbeat is old. */
+  claimOrphans(me: string, leaseMs: number, max: number): Promise<Acquired[]>;
+  /** The live tables a copy owns, with their epochs. */
+  owned(me: string): Promise<Record<string, number>>;
+  /** Gives up every table a copy owns, so other copies take them at once. */
+  release(me: string): Promise<void>;
+  /** The number of live tables each copy owns. */
+  liveCounts(): Promise<Record<string, number>>;
+}
+
+export type Store = TableStore & AccountStore & InvitationStore & MatchStore & ClusterStore;
 
 /**
  * The match as it should be once its table's record is saved: finished with the winner and, when rated, the new
@@ -263,6 +320,98 @@ export class MemoryStore implements Store {
   }
 
   private tables = new Map<string, string>();
+  private owners = new Map<string, { owner: string | null; epoch: number }>();
+  private beats = new Map<string, CopyBeat & { at: number }>();
+
+  async beat(c: CopyBeat): Promise<void> {
+    this.beats.set(c.name, { ...c, at: Date.now() });
+  }
+
+  private aliveCopy(name: string | null, leaseMs: number) {
+    const b = name === null ? undefined : this.beats.get(name);
+    return b !== undefined && b.at > Date.now() - leaseMs;
+  }
+
+  async copies(leaseMs: number): Promise<CopyBeat[]> {
+    return [...this.beats.values()].filter((b) => this.aliveCopy(b.name, leaseMs)).map(({ at: _at, ...b }) => b);
+  }
+
+  async insertOwned(t: TableRecord, owner: string): Promise<number> {
+    await this.save(t);
+    this.owners.set(t.id, { owner, epoch: 1 });
+    return 1;
+  }
+
+  async saveOwned(t: TableRecord, owner: string, epoch: number): Promise<boolean> {
+    const o = this.owners.get(t.id);
+    if (!o || o.owner !== owner || o.epoch !== epoch) return false;
+    await this.save(t);
+    return true;
+  }
+
+  async locate(id: string, leaseMs: number): Promise<Location | null> {
+    const t = await this.get(id);
+    if (!t) return null;
+    const owner = this.owners.get(id)?.owner ?? null;
+    return {
+      owner,
+      address: owner === null ? null : (this.beats.get(owner)?.address ?? null),
+      alive: this.aliveCopy(owner, leaseMs),
+      live: t.game.phase !== "matchOver",
+    };
+  }
+
+  private take(id: string, me: string): Acquired {
+    const o = this.owners.get(id) ?? { owner: null, epoch: 0 };
+    const next = { owner: me, epoch: o.epoch + 1 };
+    this.owners.set(id, next);
+    return { rec: JSON.parse(this.tables.get(id)!) as TableRecord, epoch: next.epoch };
+  }
+
+  async acquire(id: string, me: string, leaseMs: number) {
+    if (!this.tables.has(id)) return null;
+    const owner = this.owners.get(id)?.owner ?? null;
+    if (owner === null || owner === me || !this.aliveCopy(owner, leaseMs)) return this.take(id, me);
+    return { owner, address: this.beats.get(owner)?.address ?? null };
+  }
+
+  async claimOwn(me: string): Promise<Acquired[]> {
+    const ids = Object.keys(await this.owned(me));
+    return ids.map((id) => this.take(id, me));
+  }
+
+  async claimOrphans(me: string, leaseMs: number, max: number): Promise<Acquired[]> {
+    const out: Acquired[] = [];
+    for (const t of await this.live()) {
+      if (out.length >= max) break;
+      const owner = this.owners.get(t.id)?.owner ?? null;
+      if (owner === null || !this.aliveCopy(owner, leaseMs)) out.push(this.take(t.id, me));
+    }
+    return out;
+  }
+
+  async owned(me: string): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const t of await this.live()) {
+      const o = this.owners.get(t.id);
+      if (o?.owner === me) out[t.id] = o.epoch;
+    }
+    return out;
+  }
+
+  async release(me: string): Promise<void> {
+    for (const [id, o] of this.owners) if (o.owner === me) this.owners.set(id, { owner: null, epoch: o.epoch + 1 });
+  }
+
+  async liveCounts(): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const t of await this.live()) {
+      const owner = this.owners.get(t.id)?.owner;
+      if (owner) out[owner] = (out[owner] ?? 0) + 1;
+    }
+    return out;
+  }
+
   private tokens = new Map<string, { tableId: string; seat: number }>();
 
   async get(id: string): Promise<TableRecord | null> {

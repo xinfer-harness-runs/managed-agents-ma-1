@@ -64,6 +64,17 @@ export const MIGRATIONS: string[] = [
      created_at timestamptz NOT NULL DEFAULT now(),
      finished_at timestamptz
    );`,
+  `ALTER TABLE tables ADD COLUMN owner text, ADD COLUMN epoch bigint NOT NULL DEFAULT 0;
+   CREATE INDEX tables_owner ON tables (owner) WHERE live;
+   CREATE TABLE copies (
+     name text PRIMARY KEY,
+     address text NOT NULL,
+     cpu double precision NOT NULL,
+     memory double precision NOT NULL,
+     tables integer NOT NULL,
+     stopping boolean NOT NULL,
+     heartbeat_at timestamptz NOT NULL
+   );`,
 ];
 
 /** Any number at all; it names the lock held while the database is set up. */

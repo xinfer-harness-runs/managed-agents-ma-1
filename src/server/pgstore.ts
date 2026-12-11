@@ -6,6 +6,9 @@ import {
   MAX_CODE_TRIES,
   finishing,
   newUserId,
+  type Acquired,
+  type CopyBeat,
+  type Location,
   type MatchRecord,
   type MatchSeat,
   type CodePurpose,
@@ -38,6 +41,15 @@ function toMatch(r: any): MatchRecord {
 }
 
 const isLive = (t: TableRecord) => t.game.phase !== "matchOver";
+
+const tokensOf = (t: TableRecord) => t.seats.map((s) => s.token).filter((x): x is string => !!x);
+
+/** True when the copy named by the owner column has a heartbeat younger than the lease, in ms, in `$lease`. */
+const ALIVE = (owner: string, lease: string) =>
+  `EXISTS (SELECT 1 FROM copies c WHERE c.name = ${owner} AND c.heartbeat_at > now() - make_interval(secs => ${lease}::float8 / 1000))`;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const acquired = (rows: any[]): Acquired[] => rows.map((r) => ({ rec: r.data as TableRecord, epoch: Number(r.epoch) }));
 
 /** Group 2's store: everything in Postgres, at DATABASE_URL (R14, R33). */
 export class PgStore implements Store {
@@ -76,6 +88,16 @@ export class PgStore implements Store {
 
   /** Saves a table whose match is over, and finishes its match and ratings in the same transaction (R47). */
   private async saveFinished(c: pg.PoolClient, t: TableRecord, tokens: string[]) {
+    await this.finishMatch(c, t);
+    await c.query(
+      `INSERT INTO tables (id, data, tokens, live, started, updated_at) VALUES ($1, $2, $3, false, true, now())
+       ON CONFLICT (id) DO UPDATE SET data = excluded.data, tokens = excluded.tokens, live = false, updated_at = now()`,
+      [t.id, JSON.stringify(t), tokens],
+    );
+  }
+
+  /** Finishes the table's match and changes the ratings, once: only a match that still plays changes (R47). */
+  private async finishMatch(c: pg.PoolClient, t: TableRecord) {
     const { rows } = await c.query("SELECT * FROM matches WHERE id = $1 FOR UPDATE", [t.matchId]);
     const m = rows[0] ? toMatch(rows[0]) : null;
     const ids = m?.rated ? m.seats.map((s) => s.userId!) : [];
@@ -90,11 +112,6 @@ export class PgStore implements Store {
         [done.matchId, done.winner, JSON.stringify(done.ratingChanges)],
       );
     }
-    await c.query(
-      `INSERT INTO tables (id, data, tokens, live, started, updated_at) VALUES ($1, $2, $3, false, true, now())
-       ON CONFLICT (id) DO UPDATE SET data = excluded.data, tokens = excluded.tokens, live = false, updated_at = now()`,
-      [t.id, JSON.stringify(t), tokens],
-    );
   }
 
   async createMatch(m: { matchId: string; tableId: string; rated: boolean; seats: MatchSeat[] }): Promise<void> {
@@ -223,6 +240,102 @@ export class PgStore implements Store {
       await c.query("INSERT INTO invite_emails (user_id, sent_at) VALUES ($1, $2)", [userId, new Date(now)]);
       return true;
     });
+  }
+
+  async beat(c: CopyBeat): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO copies (name, address, cpu, memory, tables, stopping, heartbeat_at) VALUES ($1, $2, $3, $4, $5, $6, now())
+       ON CONFLICT (name) DO UPDATE SET address = excluded.address, cpu = excluded.cpu, memory = excluded.memory,
+         tables = excluded.tables, stopping = excluded.stopping, heartbeat_at = now()`,
+      [c.name, c.address, c.cpu, c.memory, c.tables, c.stopping],
+    );
+  }
+
+  async copies(leaseMs: number): Promise<CopyBeat[]> {
+    const { rows } = await this.pool.query(
+      `SELECT name, address, cpu, memory, tables, stopping FROM copies
+       WHERE heartbeat_at > now() - make_interval(secs => $1::float8 / 1000) ORDER BY name`,
+      [leaseMs],
+    );
+    return rows as CopyBeat[];
+  }
+
+  async insertOwned(t: TableRecord, owner: string): Promise<number> {
+    await this.pool.query(
+      `INSERT INTO tables (id, data, tokens, live, started, owner, epoch, updated_at) VALUES ($1, $2, $3, $4, $5, $6, 1, now())`,
+      [t.id, JSON.stringify(t), tokensOf(t), isLive(t), t.lobby?.started ?? true, owner],
+    );
+    return 1;
+  }
+
+  async saveOwned(t: TableRecord, owner: string, epoch: number): Promise<boolean> {
+    return this.tx(async (c) => {
+      const { rowCount } = await c.query(
+        `UPDATE tables SET data = $2, tokens = $3, live = $4, started = $5, updated_at = now()
+         WHERE id = $1 AND owner = $6 AND epoch = $7`,
+        [t.id, JSON.stringify(t), tokensOf(t), isLive(t), t.lobby?.started ?? true, owner, epoch],
+      );
+      if (rowCount !== 1) return false;
+      if (!isLive(t)) await this.finishMatch(c, t);
+      return true;
+    });
+  }
+
+  async locate(id: string, leaseMs: number): Promise<Location | null> {
+    const { rows } = await this.pool.query(
+      `SELECT t.owner, t.live, c.address, ${ALIVE("t.owner", "$2")} AS alive
+       FROM tables t LEFT JOIN copies c ON c.name = t.owner WHERE t.id = $1`,
+      [id, leaseMs],
+    );
+    if (!rows[0]) return null;
+    return { owner: rows[0].owner, address: rows[0].address, alive: rows[0].alive, live: rows[0].live };
+  }
+
+  async acquire(id: string, me: string, leaseMs: number) {
+    const { rows } = await this.pool.query(
+      `UPDATE tables t SET owner = $2, epoch = t.epoch + 1
+       WHERE t.id = $1 AND (t.owner IS NULL OR t.owner = $2 OR NOT ${ALIVE("t.owner", "$3")})
+       RETURNING t.data, t.epoch`,
+      [id, me, leaseMs],
+    );
+    if (rows[0]) return acquired(rows)[0];
+    const where = await this.locate(id, leaseMs);
+    return where?.owner ? { owner: where.owner, address: where.address } : null;
+  }
+
+  async claimOwn(me: string): Promise<Acquired[]> {
+    const { rows } = await this.pool.query(
+      "UPDATE tables SET owner = $1, epoch = epoch + 1 WHERE owner = $1 AND live RETURNING data, epoch",
+      [me],
+    );
+    return acquired(rows);
+  }
+
+  async claimOrphans(me: string, leaseMs: number, max: number): Promise<Acquired[]> {
+    const orphan = (t: string) => `${t}.live AND (${t}.owner IS NULL OR NOT ${ALIVE(t + ".owner", "$2")})`;
+    const { rows } = await this.pool.query(
+      `UPDATE tables t SET owner = $1, epoch = t.epoch + 1
+       WHERE t.id IN (SELECT x.id FROM tables x WHERE ${orphan("x")} LIMIT $3 FOR UPDATE SKIP LOCKED) AND ${orphan("t")}
+       RETURNING t.data, t.epoch`,
+      [me, leaseMs, max],
+    );
+    return acquired(rows);
+  }
+
+  async owned(me: string): Promise<Record<string, number>> {
+    const { rows } = await this.pool.query("SELECT id, epoch FROM tables WHERE owner = $1 AND live", [me]);
+    return Object.fromEntries(rows.map((r) => [r.id, Number(r.epoch)]));
+  }
+
+  async release(me: string): Promise<void> {
+    await this.pool.query("UPDATE tables SET owner = NULL, epoch = epoch + 1 WHERE owner = $1", [me]);
+  }
+
+  async liveCounts(): Promise<Record<string, number>> {
+    const { rows } = await this.pool.query(
+      "SELECT owner, count(*)::int AS n FROM tables WHERE live AND owner IS NOT NULL GROUP BY owner",
+    );
+    return Object.fromEntries(rows.map((r) => [r.owner, r.n]));
   }
 
   /** Runs work in one transaction. */
