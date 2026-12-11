@@ -65,16 +65,24 @@ export class Cluster {
     this.listeners.push(f);
   }
 
-  async beat() {
-    const { cpu, memory } = this.load();
-    await this.store.beat({
-      name: this.name,
-      address: this.opts.address,
-      cpu,
-      memory,
-      tables: this.tables.count(),
-      stopping: this.stopping || !this.ready,
-    });
+  private beating: Promise<void> = Promise.resolve();
+
+  /** Writes the heartbeat. Beats go one after another, each with the load as it is when it is written. */
+  beat(): Promise<void> {
+    const write = async () => {
+      const { cpu, memory } = this.load();
+      await this.store.beat({
+        name: this.name,
+        address: this.opts.address,
+        cpu,
+        memory,
+        tables: this.tables.count(),
+        stopping: this.stopping || !this.ready,
+      });
+    };
+    const next = this.beating.then(write, write);
+    this.beating = next.catch(() => undefined);
+    return next;
   }
 
   /** One beat; a beat still running is not started again. */
