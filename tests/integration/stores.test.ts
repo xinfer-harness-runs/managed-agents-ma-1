@@ -161,3 +161,53 @@ describe.each(kinds)("the %s store keeps invitations (R39, R44)", (_name, make) 
     expect(await store.takeInviteEmail("u1", 1_000_000 + 60 * 60 * 1000 + 1)).toBe(true);
   });
 });
+
+describe.each(kinds)("the %s store keeps matches and ratings (R33 to R35, R47)", (_name, make) => {
+  let store: AnyStore;
+  beforeAll(async () => (store = await make()));
+  afterAll(async () => store.close?.());
+
+  async function people(n: number) {
+    return Promise.all(
+      Array.from({ length: n }, async (_, i) =>
+        (await store.createUser({ email: "m" + i + Math.random() + "@x.org", passwordHash: "h", displayName: "P", confirmed: true }))!,
+      ),
+    );
+  }
+
+  it("finishes a rated match once when its table's match is over, changing each rating once", async () => {
+    const users = await people(4);
+    const table = record("R1", ["r1", "r2", "r3", "r4"]);
+    const seats = users.map((u) => ({ kind: "user" as const, userId: u.id }));
+    await store.createMatch({ matchId: table.matchId, tableId: table.id, rated: true, seats });
+    await store.createMatch({ matchId: table.matchId, tableId: table.id, rated: false, seats });
+    await store.save(table);
+    expect((await store.getMatch(table.matchId))!.status).toBe("playing");
+    table.game.phase = "matchOver";
+    table.game.winner = 1;
+    await store.save(table);
+    await store.save(table);
+    const m = (await store.getMatch(table.matchId))!;
+    expect(m).toMatchObject({ status: "finished", winner: 1, rated: true });
+    expect(m.ratingChanges.map((c) => c.after)).toEqual([1484, 1516, 1484, 1516]);
+    expect(await Promise.all(users.map(async (u) => (await store.userById(u.id))!.rating))).toEqual([1484, 1516, 1484, 1516]);
+    expect((await store.live()).map((x) => x.id)).not.toContain("R1");
+  });
+
+  it("finishes an unrated match without changing ratings", async () => {
+    const [u] = await people(1);
+    const table = record("R2", ["s1", null, null, null]);
+    await store.createMatch({
+      matchId: table.matchId,
+      tableId: table.id,
+      rated: false,
+      seats: [{ kind: "user", userId: u.id }, { kind: "bot", userId: null }, { kind: "bot", userId: null }, { kind: "model", userId: null }],
+    });
+    table.game.phase = "matchOver";
+    table.game.winner = 0;
+    await store.save(table);
+    expect((await store.getMatch(table.matchId))!).toMatchObject({ status: "finished", winner: 0, ratingChanges: [] });
+    expect((await store.userById(u.id))!.rating).toBe(1500);
+    expect(await store.getMatch("nope")).toBeNull();
+  });
+});

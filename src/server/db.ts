@@ -53,6 +53,17 @@ export const MIGRATIONS: string[] = [
      sent_at timestamptz NOT NULL
    );
    CREATE INDEX invite_emails_user ON invite_emails (user_id, sent_at);`,
+  `CREATE TABLE matches (
+     id text PRIMARY KEY,
+     table_id text NOT NULL,
+     status text NOT NULL,
+     winner integer,
+     rated boolean NOT NULL,
+     seats jsonb NOT NULL,
+     rating_changes jsonb NOT NULL DEFAULT '[]',
+     created_at timestamptz NOT NULL DEFAULT now(),
+     finished_at timestamptz
+   );`,
 ];
 
 /** Any number at all; it names the lock held while the database is set up. */

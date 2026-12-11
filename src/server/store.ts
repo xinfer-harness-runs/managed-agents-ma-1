@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { ratingChanges, type RatingChange } from "./ratings.js";
 import type { GameState } from "../rules/game.js";
 
 export type SeatKind = "open" | "bot" | "model" | "user" | "empty";
@@ -132,7 +133,40 @@ interface CodeRecord {
   used: boolean;
 }
 
-export type Store = TableStore & AccountStore & InvitationStore;
+export type MatchSeat = { kind: "user" | "bot" | "model"; userId: string | null };
+
+export interface MatchRecord {
+  matchId: string;
+  tableId: string;
+  status: "playing" | "finished";
+  winner: 0 | 1 | null;
+  rated: boolean;
+  seats: MatchSeat[];
+  ratingChanges: RatingChange[];
+}
+
+/** Matches and ratings (R33 to R35). */
+export interface MatchStore {
+  /** Records a match as it starts; a match recorded already stays as it is. */
+  createMatch(m: { matchId: string; tableId: string; rated: boolean; seats: MatchSeat[] }): Promise<void>;
+  getMatch(id: string): Promise<MatchRecord | null>;
+}
+
+export type Store = TableStore & AccountStore & InvitationStore & MatchStore;
+
+/**
+ * The match as it should be once its table's record is saved: finished with the winner and, when rated, the new
+ * ratings, when the table's match is over and the match still plays. Null when nothing changes, so saving again
+ * changes each rating once (R47).
+ */
+export function finishing(t: TableRecord, m: MatchRecord | null, ratings: Map<string, number>): MatchRecord | null {
+  if (!m || m.status !== "playing" || t.game.phase !== "matchOver" || t.game.winner === null) return null;
+  const winner = t.game.winner;
+  const changes = m.rated
+    ? ratingChanges(m.seats.map((s) => ({ userId: s.userId!, rating: ratings.get(s.userId!) ?? 1500 })), winner)
+    : [];
+  return { ...m, status: "finished", winner, ratingChanges: changes };
+}
 
 const newUserId = () => "u" + randomBytes(8).toString("hex");
 export { newUserId };
@@ -229,7 +263,29 @@ export class MemoryStore implements Store {
     return text ? (JSON.parse(text) as TableRecord) : null;
   }
 
+  private matches = new Map<string, MatchRecord>();
+
+  async createMatch(m: { matchId: string; tableId: string; rated: boolean; seats: MatchSeat[] }): Promise<void> {
+    if (this.matches.has(m.matchId)) return;
+    this.matches.set(m.matchId, { ...m, status: "playing", winner: null, ratingChanges: [] });
+  }
+
+  async getMatch(id: string): Promise<MatchRecord | null> {
+    const m = this.matches.get(id);
+    return m ? structuredClone(m) : null;
+  }
+
   async save(table: TableRecord): Promise<void> {
+    const m = this.matches.get(table.matchId) ?? null;
+    const ratings = new Map([...this.users.values()].map((u) => [u.id, u.rating]));
+    const done = finishing(table, m, ratings);
+    if (done) {
+      this.matches.set(done.matchId, done);
+      for (const c of done.ratingChanges) {
+        const u = this.users.get(c.userId);
+        if (u) u.rating = c.after;
+      }
+    }
     this.tables.set(table.id, JSON.stringify(table));
     table.seats.forEach((s, seat) => {
       if (s.token) this.tokens.set(s.token, { tableId: table.id, seat });

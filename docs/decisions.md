@@ -149,3 +149,17 @@ Decisions made while building, newest last. For each: the date, the decision, an
   the caller's seat and seat token. Creators, invited people and seated players may read it; others get `403`.
 - **The pages poll.** The private table's page asks for the table every 2 seconds, and the home page asks for the
   invitations every 5 seconds (R44 allows 10), instead of a second live channel next to the seat protocol.
+
+## 2026-12-11: Group 2, matches and ratings
+
+- **Every table records its match** in Postgres: test tables and tables with three bots when they are made, private
+  tables when their match starts. So `GET /api/matches/<id>` also answers for test tables.
+- **Rated** means four seats of four different accounts that exist. Test tables' `"open"` seats count as
+  `{"kind":"user","userId":null}`, so such a match is unrated.
+- **Once and only once (R47).** Saving a table whose match is over finishes its match in the same transaction: the
+  match row is locked, and only a match still `"playing"` gets its winner and rating changes. Saving again, or a
+  restart, changes nothing more.
+- **`ratingChanges`** is `[]` until a rated match finishes, and stays `[]` for an unrated one. `winner` is `null`
+  while the match plays.
+- **Table and match ids** are random (`t` or `m` and 12 hex digits) instead of group 1's counter, so a restarted
+  server can't make an id that already exists.

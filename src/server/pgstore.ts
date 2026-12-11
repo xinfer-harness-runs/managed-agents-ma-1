@@ -4,7 +4,10 @@ import {
   HOUR_MS,
   INVITE_EMAILS_PER_HOUR,
   MAX_CODE_TRIES,
+  finishing,
   newUserId,
+  type MatchRecord,
+  type MatchSeat,
   type CodePurpose,
   type Invitation,
   type NewUser, type Store, type TableRecord, type User } from "./store.js";
@@ -18,6 +21,19 @@ function toUser(r: any): User {
     displayName: r.display_name,
     rating: r.rating,
     confirmed: r.confirmed,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toMatch(r: any): MatchRecord {
+  return {
+    matchId: r.id,
+    tableId: r.table_id,
+    status: r.status,
+    winner: r.winner,
+    rated: r.rated,
+    seats: r.seats,
+    ratingChanges: r.rating_changes,
   };
 }
 
@@ -49,12 +65,49 @@ export class PgStore implements Store {
 
   async save(t: TableRecord): Promise<void> {
     const tokens = t.seats.map((s) => s.token).filter((x): x is string => !!x);
+    if (t.game.phase === "matchOver") return this.tx((c) => this.saveFinished(c, t, tokens));
     await this.pool.query(
       `INSERT INTO tables (id, data, tokens, live, started, updated_at) VALUES ($1, $2, $3, $4, $5, now())
        ON CONFLICT (id) DO UPDATE SET data = excluded.data, tokens = excluded.tokens, live = excluded.live,
          started = excluded.started, updated_at = now()`,
       [t.id, JSON.stringify(t), tokens, isLive(t), t.lobby?.started ?? true],
     );
+  }
+
+  /** Saves a table whose match is over, and finishes its match and ratings in the same transaction (R47). */
+  private async saveFinished(c: pg.PoolClient, t: TableRecord, tokens: string[]) {
+    const { rows } = await c.query("SELECT * FROM matches WHERE id = $1 FOR UPDATE", [t.matchId]);
+    const m = rows[0] ? toMatch(rows[0]) : null;
+    const ids = m?.rated ? m.seats.map((s) => s.userId!) : [];
+    const users = ids.length
+      ? (await c.query("SELECT id, rating FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE", [ids])).rows
+      : [];
+    const done = finishing(t, m, new Map(users.map((u) => [u.id as string, u.rating as number])));
+    if (done) {
+      for (const ch of done.ratingChanges) await c.query("UPDATE users SET rating = $2 WHERE id = $1", [ch.userId, ch.after]);
+      await c.query(
+        "UPDATE matches SET status = 'finished', winner = $2, rating_changes = $3, finished_at = now() WHERE id = $1",
+        [done.matchId, done.winner, JSON.stringify(done.ratingChanges)],
+      );
+    }
+    await c.query(
+      `INSERT INTO tables (id, data, tokens, live, started, updated_at) VALUES ($1, $2, $3, false, true, now())
+       ON CONFLICT (id) DO UPDATE SET data = excluded.data, tokens = excluded.tokens, live = false, updated_at = now()`,
+      [t.id, JSON.stringify(t), tokens],
+    );
+  }
+
+  async createMatch(m: { matchId: string; tableId: string; rated: boolean; seats: MatchSeat[] }): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO matches (id, table_id, status, rated, seats) VALUES ($1, $2, 'playing', $3, $4)
+       ON CONFLICT (id) DO NOTHING`,
+      [m.matchId, m.tableId, m.rated, JSON.stringify(m.seats)],
+    );
+  }
+
+  async getMatch(id: string): Promise<MatchRecord | null> {
+    const { rows } = await this.pool.query("SELECT * FROM matches WHERE id = $1", [id]);
+    return rows[0] ? toMatch(rows[0]) : null;
   }
 
   async findByToken(token: string): Promise<{ tableId: string; seat: number } | null> {

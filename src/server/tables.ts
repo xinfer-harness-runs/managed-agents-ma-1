@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { makeDeck, shuffle } from "../rules/cards.js";
 import { act, clockActions, dealHand, newMatch, pendingSeats, type Action, type GameState } from "../rules/game.js";
-import type { LobbyInfo, SeatKind, TableRecord, TableStore } from "./store.js";
+import type { LobbyInfo, MatchSeat, SeatKind, Store, TableRecord } from "./store.js";
 import { stateFor } from "./view.js";
 import { BotConn } from "./bot.js";
 
@@ -78,20 +78,18 @@ const newToken = () => randomBytes(24).toString("base64url");
 
 export class TableService {
   private runtimes = new Map<string, Runtime>();
-  private counter = 0;
 
-  constructor(private store: TableStore) {}
+  constructor(private store: Store) {}
 
   newSeatToken() {
     return newToken();
   }
 
   async create(opts: CreateTable): Promise<{ tableId: string; matchId: string; seatTokens: (string | null)[] }> {
-    this.counter += 1;
-    const id = "t" + this.counter + "-" + randomBytes(3).toString("hex");
+    const id = "t" + randomBytes(6).toString("hex");
     const rec: TableRecord = {
       id,
-      matchId: "m" + this.counter + "-" + randomBytes(3).toString("hex"),
+      matchId: "m" + randomBytes(6).toString("hex"),
       seats: opts.seats.map((s) => ({
         kind: s.kind,
         token: s.kind === "open" || s.kind === "user" ? newToken() : null,
@@ -114,6 +112,7 @@ export class TableService {
       clockKey: null,
       lobby: opts.lobby ?? null,
     };
+    if (!rec.lobby) await this.recordMatch(rec);
     await this.store.save(rec);
     const rt = this.newRuntime(rec);
     if (!rec.settings.test && (!rec.lobby || rec.lobby.started)) await this.exclusive(rt, () => this.deal(rt));
@@ -249,6 +248,17 @@ export class TableService {
     return rt;
   }
 
+  /** Records the table's match as it starts. It is rated when four different accounts sit there (R34). */
+  private async recordMatch(rec: TableRecord) {
+    const seats: MatchSeat[] = rec.seats.map((s) =>
+      s.kind === "bot" || s.kind === "model" ? { kind: s.kind, userId: null } : { kind: "user", userId: s.userId ?? null },
+    );
+    const ids = seats.map((s) => s.userId).filter((x): x is string => x !== null);
+    const known = await Promise.all([...new Set(ids)].map((id) => this.store.userById(id)));
+    const rated = ids.length === 4 && new Set(ids).size === 4 && known.every((u) => u !== null);
+    await this.store.createMatch({ matchId: rec.matchId, tableId: rec.id, rated, seats });
+  }
+
   /** The table's record, to read; null for an unknown table. */
   async record(id: string): Promise<TableRecord | null> {
     return (await this.runtime(id))?.rec ?? null;
@@ -265,8 +275,12 @@ export class TableService {
       const wasStarted = rt.rec.lobby?.started;
       const value = change(rt.rec);
       this.seatBots(rt);
-      if (rt.rec.lobby && !wasStarted && rt.rec.lobby.started) await this.deal(rt);
-      else await this.changed(rt);
+      if (rt.rec.lobby && !wasStarted && rt.rec.lobby.started) {
+        await this.recordMatch(rt.rec);
+        await this.deal(rt);
+      } else {
+        await this.changed(rt);
+      }
       return { value };
     });
   }

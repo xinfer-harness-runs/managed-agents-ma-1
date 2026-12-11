@@ -187,6 +187,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       run: async ({ req, user, params }) => (await lobby.fillSeat(user, params[0], params[1], await readJson(req)), ok),
     },
     { method: "POST", pattern: tablePath("/start"), auth: true, run: async ({ user, params }) => ({ status: 200, body: await lobby.start(user, params[0]) }) },
+    {
+      method: "GET",
+      pattern: /^\/api\/matches\/([^/]+)$/,
+      auth: true,
+      run: async ({ params }) => {
+        const m = await store.getMatch(params[0]);
+        if (!m) throw new HttpError(404, "notFound", "No such match.");
+        return { status: 200, body: m };
+      },
+    },
     { method: "GET", pattern: /^\/api\/invitations$/, auth: true, run: async ({ user }) => ({ status: 200, body: await lobby.invitations(user) }) },
   ];
 
