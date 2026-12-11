@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useLang } from "./lang.js";
 import { t } from "./lib/i18n.js";
+import { nav } from "./lib/nav.js";
 
 export function Home() {
   const { lang } = useLang();
@@ -20,7 +21,7 @@ export function Home() {
       });
       if (!res.ok) throw new Error(String(res.status));
       const body = await res.json();
-      window.location.assign("/play/" + encodeURIComponent(body.tableId) + "?token=" + encodeURIComponent(body.seatToken));
+      nav.go("/play/" + encodeURIComponent(body.tableId) + "?token=" + encodeURIComponent(body.seatToken));
     } catch {
       setFailed(true);
       setBusy(false);

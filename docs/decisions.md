@@ -25,3 +25,65 @@ Decisions made while building, newest last. For each: the date, the decision, an
   level, so a 2 to 10 that is the level card counts as a level card there.
 - **A refused tribute** still lists the givers and `refused: true`, with no exchanges; the previous 1st finisher
   leads at once.
+
+## 2026-12-11: Game server
+
+- **Branch.** The work is committed to `main` and pushed there: the session started on `main` and named no other
+  branch.
+- **Libraries.** Node's `http` module and the `ws` package serve everything on one port; no web framework, because
+  the HTTP surface is small. The web app is React, built with Vite into `dist/web` and served by the same server.
+- **Extra fields in the state message.** Besides the fields of section 4.2 the server sends `version` (goes up with
+  every change), `handNumber`, `plays` (plays made in this hand, so a page knows when the first play came),
+  `clockSeconds` and `clockMsLeft` (the time left on the turn clock when the message was sent, so a page counts down
+  and shows the same time after a reload), `timeoutSeq` (counts the clock's actions, so a page can tell a new one),
+  `names`, `kinds` and `topReading` (how the top play was read, so bots and Hint follow the same reading the server
+  checks). The fixed fields keep exactly the shapes in section 4.2; nothing was added inside them.
+- **`trick.leader` is `null`** before the first deal. **`lastFinished` and `tribute`** are `null` in the
+  `handOver` and `matchOver` phases, because section 4.2 says they last "until that hand ends".
+- **The page's start call.** Group 1's home page uses `POST /api/bot-tables` with `{"displayName"}`, answering
+  `201 {"tableId","matchId","seat":0,"seatToken"}`. The display name is cut to 24 characters, and is "You" when
+  empty. Group 2's `POST /api/tables` is left free for accounts.
+- **Seats of kind `"model"`** (AI players, group 2) are played by the built-in bot in group 1. Seats `{"userId"}` get a
+  seat token like open seats.
+- **An unknown seat token** gets its WebSocket closed with code `4004`.
+- **Several connections with one seat token** all get the state in group 1; R70's rule that the newer one wins belongs
+  to group 3.
+- **`GET /test/tables/<id>/state`** (only with `TEST_MODE=1`) answers the table's state as seat 0 sees it, so tests
+  can watch tables where every seat is a bot.
+- **Bots play through the seat protocol inside the server:** each bot is a connection object that gets the same JSON
+  state messages a WebSocket gets and sends the same JSON messages back. A bot waits `botDelayMs`, but never more than
+  half the turn clock. If the server ever refused a bot's move, the bot falls back to passing, or to leading one card.
+- **The bot's strategy:** lead the lowest card, in the largest combination that holds it without wild hearts; follow an
+  opponent with the lowest play of the same kind that beats the top; never beat the partner; keep bombs unless an
+  opponent holds 6 cards or fewer. Hint uses the same search, but also offers a bomb when nothing else beats the top.
+- **The turn clock** restarts whenever the seat or the trick changes in the play phase, and once per tribute phase. A
+  timer that fires early is set again rather than dropped.
+- **Many tables:** each table runs its work one piece at a time in its own queue, so two messages to one table never
+  interleave, while tables run side by side.
+
+## 2026-12-11: Web table
+
+- **Layout.** A 3 × 3 grid with fixed row heights holds the four seats (partner top, previous opponent left, next
+  opponent right, you bottom) and, in the middle, the status "tribute". The buttons row and the hand have fixed heights:
+  the hand keeps room for 28 cards (a receiver holds 28 until returning a card), in two rows on a computer and three on
+  a phone. So nothing moves during a hand (R27). The warning sits on top of the page and moves nothing.
+- **Played cards** are laid out in rows of five, each card 17 pixels right of the one before, so the rank and suit in
+  each card's corner stay in sight. Each played card also holds its name as text for screen readers.
+- **The status "tribute"** stays from the deal until the next deal, so it outlasts the 30 seconds R22 asks for in any
+  real hand. While nobody has given a card in a double tribute, it names the two givers.
+- **The warning** stays 4 seconds, or, when the table waits for a leader, until the leader plays. The seat whose time ran
+  out hears a short tone, made with the Web Audio API, and a leader hears it again after every further full turn.
+- **The "turn" status** reads "Your turn" also when the player has to give or return a card, "Tribute" while others do,
+  "Next opponent's turn" and so on while others play, and "Waiting for the deal" before the first deal.
+- **Hint in the tribute phases** selects the first card that may go.
+- **Selection** survives language changes and new states; cards that leave the hand leave the selection.
+- **Language** is kept in `localStorage` under `guandan.lang`.
+
+## 2026-12-11: Tests and coverage
+
+- Unit and integration tests run with Vitest; the browser tests with Playwright and Chromium, in a 1280 × 720 window and
+  a 390 × 844 phone window. `pnpm test:all` runs Vitest with coverage, then Playwright, which builds the product and
+  starts it with `TEST_MODE=1` on port 3123 (`E2E_PORT` changes it).
+- Coverage counts every file under `src/` but the two entry points (`src/server/main.ts`, `src/web/main.tsx`),
+  which only start the program. The React pages are covered by unit tests in jsdom with a fake WebSocket, and checked
+  for real in the browser tests.

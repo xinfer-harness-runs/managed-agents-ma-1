@@ -179,7 +179,9 @@ export function TablePage({ tableId }: { tableId: string }) {
   const onTable = tableCards(state);
   const timed = state.pending.length > 0 && ["play", "tribute", "returnTribute"].includes(state.phase);
   const secondsLeft =
-    timed && state.clockMsLeft !== null ? Math.max(0, Math.ceil((state.clockMsLeft - (now - receivedAt)) / 1000)) : null;
+    timed && state.clockMsLeft !== null
+      ? Math.max(0, Math.ceil((state.clockMsLeft - Math.max(0, now - receivedAt)) / 1000))
+      : null;
   const selectedCodes = selected.map((k) => k.split("#")[0]);
   const mine = me % 2;
   const tributeFrom = state.tribute ? state : tributeSource;
