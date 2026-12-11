@@ -35,6 +35,7 @@ export function stateFor(rec: TableRecord, seat: number, now: number) {
         : null,
     timeout: rec.timeout ? { ...rec.timeout } : null,
     // Extra fields for the web table.
+    version: rec.version,
     handNumber: g.handNumber,
     plays: g.plays,
     clockSeconds: rec.settings.clockSeconds,

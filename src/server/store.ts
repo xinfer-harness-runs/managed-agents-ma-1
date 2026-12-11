@@ -40,6 +40,8 @@ export interface TableRecord {
   timeout: TimeoutRecord | null;
   /** Counts the clock's actions, so pages can tell a new one from an old one. */
   timeoutSeq: number;
+  /** Goes up by one with every change, so seats can tell newer states from older. */
+  version: number;
   /** Which wait the deadline belongs to. */
   clockKey?: string | null;
 }

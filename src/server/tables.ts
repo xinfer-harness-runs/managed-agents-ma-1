@@ -90,6 +90,7 @@ export class TableService {
       deadline: null,
       timeout: null,
       timeoutSeq: 0,
+      version: 0,
       clockKey: null,
     };
     await this.store.save(rec);
@@ -139,6 +140,7 @@ export class TableService {
 
   /** Saves the table and sends every connected seat its new state. */
   private async changed(rt: Runtime) {
+    rt.rec.version += 1;
     await this.store.save(rt.rec);
     const now = Date.now();
     for (const [conn, seat] of rt.conns) conn.send(JSON.stringify(stateFor(rt.rec, seat, now)));

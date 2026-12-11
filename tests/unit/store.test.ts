@@ -15,6 +15,7 @@ function record(id: string, tokens: (string | null)[]): TableRecord {
     deadline: null,
     timeout: null,
     timeoutSeq: 0,
+    version: 0,
   };
 }
 
