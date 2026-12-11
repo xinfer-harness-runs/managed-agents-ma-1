@@ -370,3 +370,17 @@ Decisions made while building, newest last. For each: the date, the decision, an
   busy. So the test servers report a fixed load: `fixedLoad` in `startServer`, or `GUANDAN_FIXED_LOAD=<cpu>,<memory>`
   for a process (not in the spec; a real deployment never sets it). With `TEST_MODE=1`, `POST /test/load` with
   `{"cpu","memory"}` sets a copy's load by hand, and `{}` measures again; the tests of R64 and R65 use it.
+- **The proxy** is the product's own, in `src/proxy/`, built into the same image and started with
+  `node dist/proxy/main.js`. It needs nothing but Node, finds copies that `--scale` adds or removes by asking Docker's
+  DNS for every address of the service name each second (`UPSTREAMS=dns:server:3000`; `pnpm start:cluster` gives it a
+  list of `host:port`), knows each copy's name from its `/health`, and passes WebSocket connections on as bytes after
+  the copy's `101`. A request goes to the ready copies in turn; a copy that can't be reached, or answers `503` with
+  `x-guandan-stopping` (or `503` to an upgrade), is skipped and the next one tried, so the proxy carries a copy's
+  SIGTERM with no failed request. A copy that misses two checks in a row (1 second each) is lost: the proxy closes the
+  connections it carries to it, so pages reconnect to a live copy, also when the copy is frozen rather than dead (R72).
+  `copy=<name>` sends a connection to the named copy when it is ready.
+- **`pnpm start:cluster`** (`scripts/cluster.mjs`) starts `CLUSTER_COPIES` copies (2) on free ports, named
+  `<host name>-1`, `<host name>-2`, since two processes on one machine share a host name, and the proxy on `PORT`. It runs
+  the built `dist/`; with `CLUSTER_SOURCE=1` it runs the TypeScript sources through `tsx`, which the integration tests
+  use so they need no build. It prints `copy <name> pid <pid> port <port>` for each copy, so a test can stop, kill or
+  freeze (SIGSTOP) one, and stops them all on SIGTERM.

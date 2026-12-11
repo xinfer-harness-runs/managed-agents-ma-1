@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.server.json && vite build",
     "start": "node dist/server/main.js",
+    "start:cluster": "node scripts/cluster.mjs",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:e2e": "playwright test",

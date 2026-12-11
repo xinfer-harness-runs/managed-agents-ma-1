@@ -37,7 +37,7 @@ interface Upstream {
 }
 
 const CONNECT_TIMEOUT_MS = 2000;
-const CHECK_TIMEOUT_MS = 1500;
+const CHECK_TIMEOUT_MS = 1000;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "upgrade", "proxy-connection", "te", "trailer"]);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -85,7 +85,7 @@ function check(u: Upstream): Promise<{ status: number; copy: string | null } | n
 
 export async function startProxy(opts: ProxyOptions): Promise<RunningProxy> {
   const upstreams = new Map<string, Upstream>();
-  const lostAfter = opts.lostAfter ?? 3;
+  const lostAfter = opts.lostAfter ?? 2;
   let next = 0;
   let checking: Promise<void> | null = null;
 
