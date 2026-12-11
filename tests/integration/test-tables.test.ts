@@ -2,6 +2,7 @@ import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { start } from "./server.js";
 import type { RunningServer } from "../../src/server/app.js";
 import { makeDeck } from "../../src/rules/cards.js";
+import { SeatClient } from "./client.js";
 
 describe("the test setup interface (section 4.3)", () => {
   let server: RunningServer;
@@ -68,5 +69,37 @@ describe("the test setup interface (section 4.3)", () => {
     expect((await post("/test/tables/" + tableId + "/start", {})).status).toBe(409);
     expect((await post("/test/tables/nope/start", {})).status).toBe(404);
     expect((await post("/test/tables/nope/deck", { deck: makeDeck() })).status).toBe(404);
+  });
+
+  it("plays the first hand at the level team's level, with the given deck and first leader", async () => {
+    const deck = makeDeck().reverse();
+    const body = await (await post("/test/tables", {
+      seats: ["open", "open", "open", "open"], levels: ["A", "3"], levelTeam: 1, deck, firstLeader: 3,
+    })).json();
+    const c = await SeatClient.connect(server.url, body.seatTokens[1]);
+    const waiting = await c.nextState();
+    expect(waiting.levels).toEqual(["A", "3"]);
+    expect(waiting.phase).toBe("waiting");
+    await post("/test/tables/" + body.tableId + "/start", {});
+    const m = await c.nextState();
+    expect(m.handLevel).toBe("3");
+    expect(m.turn).toBe(3);
+    expect(m.hand).toEqual(deck.filter((_, i) => i % 4 === 1));
+    c.close();
+  });
+
+  it("deals the deck set for the next hand", async () => {
+    const body = await (await post("/test/tables", { seats: ["open", "open", "open", "open"] })).json();
+    const deck = makeDeck();
+    await post("/test/tables/" + body.tableId + "/deck", { deck });
+    const c = await SeatClient.connect(server.url, body.seatTokens[2]);
+    await c.nextState();
+    await post("/test/tables/" + body.tableId + "/start", {});
+    expect((await c.nextState()).hand).toEqual(deck.filter((_, i) => i % 4 === 2));
+    c.close();
+  });
+
+  it("answers 404 for the state of an unknown table", async () => {
+    expect((await fetch(server.url + "/test/tables/nope/state")).status).toBe(404);
   });
 });
