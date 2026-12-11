@@ -114,6 +114,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const created = await tables.create(parseTestTable(await readJson(req)));
         return sendJson(res, 200, created);
       }
+      const peek = /^\/test\/tables\/([^/]+)\/state$/.exec(path);
+      if (peek && method === "GET") {
+        const state = await tables.peek(decodeURIComponent(peek[1]));
+        return state ? sendJson(res, 200, state) : sendJson(res, 404, { error: "notFound" });
+      }
       const m = /^\/test\/tables\/([^/]+)\/(deck|start)$/.exec(path);
       if (m && method === "POST") {
         const id = decodeURIComponent(m[1]);

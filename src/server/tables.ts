@@ -3,6 +3,7 @@ import { makeDeck, shuffle } from "../rules/cards.js";
 import { act, dealHand, newMatch, type Action } from "../rules/game.js";
 import type { SeatKind, TableRecord, TableStore } from "./store.js";
 import { stateFor } from "./view.js";
+import { BotConn } from "./bot.js";
 
 /** One connection to a seat: a WebSocket, or a bot in the server. */
 export interface Conn {
@@ -94,7 +95,9 @@ export class TableService {
       clockKey: null,
     };
     await this.store.save(rec);
-    this.runtimes.set(id, { rec, conns: new Map(), queue: Promise.resolve() });
+    const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve() };
+    this.runtimes.set(id, rt);
+    this.seatBots(rt);
     return { tableId: id, matchId: rec.matchId, seatTokens: rec.seats.map((s) => s.token) };
   }
 
@@ -146,6 +149,23 @@ export class TableService {
     for (const [conn, seat] of rt.conns) conn.send(JSON.stringify(stateFor(rt.rec, seat, now)));
   }
 
+  /** Built-in bots sit in the bot seats. Group 1 plays AI player seats with the same bots. */
+  private seatBots(rt: Runtime) {
+    const { botDelayMs, clockSeconds } = rt.rec.settings;
+    const delay = Math.min(botDelayMs, (clockSeconds * 1000) / 2);
+    rt.rec.seats.forEach((s, seat) => {
+      if (s.kind !== "bot" && s.kind !== "model") return;
+      const bot = new BotConn(delay, (conn, raw) => void this.receive(conn, raw));
+      this.attach(rt, seat, bot);
+    });
+  }
+
+  /** The table's state as seat 0 sees it, for tests. */
+  async peek(id: string) {
+    const rt = await this.runtime(id);
+    return rt ? stateFor(rt.rec, 0, Date.now()) : null;
+  }
+
   private async runtime(id: string): Promise<Runtime | null> {
     const known = this.runtimes.get(id);
     if (known) return known;
@@ -153,6 +173,7 @@ export class TableService {
     if (!rec) return null;
     const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve() };
     this.runtimes.set(id, rt);
+    this.seatBots(rt);
     return rt;
   }
 
@@ -195,7 +216,9 @@ export class TableService {
     await this.changed(rt);
   }
 
-  close() {}
+  close() {
+    for (const rt of this.runtimes.values()) for (const conn of rt.conns.keys()) if (conn instanceof BotConn) conn.stop();
+  }
 }
 
 function sendError(conn: Conn, code: string, message: string) {
