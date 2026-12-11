@@ -384,3 +384,11 @@ Decisions made while building, newest last. For each: the date, the decision, an
   the built `dist/`; with `CLUSTER_SOURCE=1` it runs the TypeScript sources through `tsx`, which the integration tests
   use so they need no build. It prints `copy <name> pid <pid> port <port>` for each copy, so a test can stop, kill or
   freeze (SIGSTOP) one, and stops them all on SIGTERM.
+- **Pages reconnect sooner.** The table page and the voice wait 250 ms × 2^tries, with a random half, but at most 5
+  seconds (group 2 allowed 10), so a page is back soon after its table goes on through another copy (R67).
+- **Pings a page can see.** Browsers answer WebSocket pings but don't show them to the page, so the page sends
+  `{"type":"ping"}` every 15 seconds and the server answers that connection alone with `{"type":"pong"}` (an addition to
+  section 4.2's messages, which change nothing for programs that never send it). A page that hears nothing at all for
+  40 seconds closes the connection and opens a new one.
+- **A seat taken by a newer connection** (`4001`, R70): the page doesn't reconnect, so two windows don't take the seat
+  from each other forever; it says "This seat is open in another window." (这个座位已在另一个窗口打开。).

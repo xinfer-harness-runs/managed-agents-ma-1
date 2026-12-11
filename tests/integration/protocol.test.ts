@@ -76,6 +76,9 @@ describe("the seat protocol (section 4.2)", () => {
     expect(await a.nextError()).toMatchObject({ type: "error", code: "badMessage", message: expect.any(String) });
     a.send({ type: "dance" });
     expect((await a.nextError()).code).toBe("badMessage");
+    // A page asks whether the connection still works; only it gets the answer.
+    a.send({ type: "ping" });
+    expect((await a.next()).type).toBe("pong");
     a.send({ type: "play" });
     expect((await a.nextError()).code).toBe("badMessage");
     a.send({ type: "tribute" });

@@ -13,26 +13,48 @@ import { VoiceControls } from "./VoiceControls.js";
 
 const ROLES: Role[] = ["partner", "previousOpponent", "nextOpponent", "you"];
 
+/** The page asks the server every 15 seconds whether the connection still works. */
+const PING_MS = 15_000;
+/** A connection that brought nothing for this long is dead, as when its server froze: the page reconnects. */
+const SILENT_MS = 40_000;
+/** The longest wait before reconnecting, so a page is back soon after its table goes on elsewhere (R67). */
+const MAX_WAIT_MS = 5000;
+
 /** The seat connection: the page plays through the seat protocol like every seat (R11). */
 function useSeat(token: string) {
   const [state, setState] = useState<StateMsg | null>(null);
   const [receivedAt, setReceivedAt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
+  const [replaced, setReplaced] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
     let stopped = false;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let heardAt = Date.now();
+    // Pings, and a connection that hears nothing, not even the answer to a ping, is closed and opened again.
+    const watch = setInterval(() => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - heardAt > SILENT_MS) return ws.close();
+      if (Date.now() - pingedAt < PING_MS) return;
+      pingedAt = Date.now();
+      ws.send(JSON.stringify({ type: "ping" }));
+    }, 1000);
+    let pingedAt = Date.now();
     function open() {
       const scheme = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(scheme + "://" + location.host + "/ws?token=" + encodeURIComponent(token));
       wsRef.current = ws;
+      heardAt = Date.now();
       ws.onopen = () => {
         tries = 0;
+        heardAt = Date.now();
       };
       ws.onmessage = (ev) => {
+        heardAt = Date.now();
         const msg = JSON.parse(String(ev.data));
         if (msg.type === "state") {
           setState(msg);
@@ -43,11 +65,13 @@ function useSeat(token: string) {
         }
       };
       ws.onclose = (ev) => {
-        if (stopped) return;
+        if (stopped || ws !== wsRef.current) return;
         if (ev.code === 4004) return setLost(true);
+        // A newer connection took the seat (R70): this page stops, so two pages don't take it from each other.
+        if (ev.code === 4001) return setReplaced(true);
         // Reconnect after a growing, random wait.
         tries += 1;
-        const wait = Math.min(10000, 500 * 2 ** tries) * (0.5 + Math.random() / 2);
+        const wait = Math.min(MAX_WAIT_MS, 250 * 2 ** tries) * (0.5 + Math.random() / 2);
         timer = setTimeout(open, wait);
       };
     }
@@ -55,6 +79,7 @@ function useSeat(token: string) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearInterval(watch);
       wsRef.current?.close();
     };
   }, [token]);
@@ -65,7 +90,7 @@ function useSeat(token: string) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }, []);
 
-  return { state, receivedAt, error, lost, send };
+  return { state, receivedAt, error, lost, replaced, send };
 }
 
 let audio: AudioContext | null = null;
@@ -108,7 +133,7 @@ function keyed(cards: string[]): { code: string; key: string }[] {
 export function TablePage({ tableId }: { tableId: string }) {
   const { lang } = useLang();
   const token = new URLSearchParams(location.search).get("token") ?? "";
-  const { state, receivedAt, error, lost, send } = useSeat(token);
+  const { state, receivedAt, error, lost, replaced, send } = useSeat(token);
   const [selected, setSelected] = useState<string[]>([]);
   const [hintNone, setHintNone] = useState(false);
   const now = useNow(250);
@@ -155,10 +180,10 @@ export function TablePage({ tableId }: { tableId: string }) {
     setSelected((sel) => (sel.every((k) => keys.has(k)) ? sel : sel.filter((k) => keys.has(k))));
   }, [hand]);
 
-  if (lost || !token) {
+  if (lost || replaced || !token) {
     return (
       <main className="page">
-        <p>{t(lang, "noTable")}</p>
+        <p>{t(lang, replaced ? "replaced" : "noTable")}</p>
         <a href="/">{t(lang, "home")}</a>
       </main>
     );

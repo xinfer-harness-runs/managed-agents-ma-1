@@ -241,4 +241,39 @@ describe("the table page", () => {
     act(() => FakeSocket.all[1].onclose?.({ code: 4004 }));
     expect(screen.getByText("This table can't be found. Start a new one from the home page.")).toBeTruthy();
   });
+
+  it("waits longer after each failed try, with a random part, but never more than 5 seconds (R46, R67)", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "Date"] });
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    openTable();
+    for (let i = 1; i <= 8; i++) {
+      act(() => FakeSocket.all[i - 1].onclose?.({ code: 1006 }));
+      act(() => vi.advanceTimersByTime(5000));
+      expect(FakeSocket.all).toHaveLength(i + 1);
+    }
+  });
+
+  it("stops at a seat taken by a newer connection, and says so (R70)", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "Date"] });
+    const ws = openTable();
+    act(() => ws.onclose?.({ code: 4001 }));
+    act(() => vi.advanceTimersByTime(30000));
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(screen.getByText("This seat is open in another window.")).toBeTruthy();
+  });
+
+  it("pings, and reconnects when it hears nothing for 40 seconds (R67, R72)", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "Date"] });
+    const ws = openTable();
+    act(() => vi.advanceTimersByTime(15500));
+    expect(ws.sent).toContainEqual({ type: "ping" });
+    ws.deliver({ type: "pong" });
+    act(() => vi.advanceTimersByTime(30000));
+    expect(ws.readyState).toBe(1);
+    act(() => vi.advanceTimersByTime(11000));
+    expect(ws.readyState).toBe(3);
+    act(() => ws.onclose?.({ code: 1006 }));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(FakeSocket.all).toHaveLength(2);
+  });
 });

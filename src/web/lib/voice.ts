@@ -209,7 +209,7 @@ class Session {
       if (this.stopped || ev.code === 4003 || ev.code === 4004) return;
       // Reconnect after a growing, random wait, like the seat connection.
       this.tries += 1;
-      this.timer = setTimeout(() => this.connect(), Math.min(10000, 500 * 2 ** this.tries) * (0.5 + Math.random() / 2));
+      this.timer = setTimeout(() => this.connect(), Math.min(5000, 250 * 2 ** this.tries) * (0.5 + Math.random() / 2));
     };
   }
 

@@ -35,7 +35,7 @@ export interface Conn {
   close(code?: number, reason?: string): void;
 }
 
-type Parsed = { action: Action } | { error: "badMessage"; message: string };
+type Parsed = { action: Action } | { ping: true } | { error: "badMessage"; message: string };
 
 /** Reads a seat's message (section 4.2). Card codes are checked by the rules, after the turn. */
 export function parseMessage(raw: string): Parsed {
@@ -55,6 +55,8 @@ export function parseMessage(raw: string): Parsed {
       return { action: { type: "play", cards: m.cards as string[] } };
     case "pass":
       return { action: { type: "pass" } };
+    case "ping":
+      return { ping: true };
     case "tribute":
     case "returnTribute":
       if (m.card === undefined) return { error: "badMessage", message: "This message needs \"card\"." };
@@ -203,6 +205,8 @@ export class TableService {
     const seat = rt.conns.get(conn)!;
     const parsed = parseMessage(raw);
     if ("error" in parsed) return sendError(conn, parsed.error, parsed.message);
+    // A page asks whether its connection still works (it can't see WebSocket pings).
+    if ("ping" in parsed) return conn.send(JSON.stringify({ type: "pong" }));
     await this.exclusive(rt, async () => {
       const result = act(rt.rec.game, seat, parsed.action);
       if (!result.ok) return sendError(conn, result.code, result.message);
