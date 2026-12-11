@@ -110,6 +110,7 @@ export class TableService {
     const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve() };
     this.runtimes.set(id, rt);
     this.seatBots(rt);
+    if (!rec.settings.test) await this.exclusive(rt, () => this.deal(rt));
     return { tableId: id, matchId: rec.matchId, seatTokens: rec.seats.map((s) => s.token) };
   }
 

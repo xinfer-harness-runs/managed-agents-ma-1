@@ -130,6 +130,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return sendJson(res, 404, { error: "notFound" });
     }
 
+    if (path === "/api/bot-tables" && method === "POST") {
+      const body = await readJson(req);
+      const raw = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 24) : "";
+      const created = await tables.create({
+        seats: [{ kind: "open", name: raw || "You" }, { kind: "bot" }, { kind: "bot" }, { kind: "bot" }],
+      });
+      return sendJson(res, 201, { tableId: created.tableId, matchId: created.matchId, seat: 0, seatToken: created.seatTokens[0] });
+    }
+
     sendJson(res, 404, { error: "notFound" });
   }
 
