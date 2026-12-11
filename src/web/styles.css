@@ -477,6 +477,10 @@ button {
     font-size: 11px;
   }
 
+  .seat-name {
+    font-size: 12px;
+  }
+
   .hand {
     height: 162px;
     gap: 8px;

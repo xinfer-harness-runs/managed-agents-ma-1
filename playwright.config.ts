@@ -12,6 +12,7 @@ export default defineConfig({
     baseURL: "http://localhost:" + PORT,
     browserName: "chromium",
     trace: "retain-on-failure",
+    actionTimeout: 15_000,
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 720 } } },
