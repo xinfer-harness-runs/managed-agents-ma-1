@@ -19,11 +19,11 @@ export function sendBitsPerSecond(packetBytes: number): number {
 
 /** Joins the audio worklet's blocks of samples into frames of FRAME_SAMPLES. */
 export class Framer {
-  private buf = new Float32Array(FRAME_SAMPLES);
+  private buf: Float32Array<ArrayBuffer> = new Float32Array(FRAME_SAMPLES);
   private fill = 0;
 
-  push(block: Float32Array): Float32Array[] {
-    const out: Float32Array[] = [];
+  push(block: Float32Array): Float32Array<ArrayBuffer>[] {
+    const out: Float32Array<ArrayBuffer>[] = [];
     let i = 0;
     while (i < block.length) {
       const n = Math.min(block.length - i, FRAME_SAMPLES - this.fill);
