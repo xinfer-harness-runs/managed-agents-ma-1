@@ -73,7 +73,7 @@ test("the buttons sit in one row between the table and the hand, centered (R25)"
 
 test("the language button sits in the top-right corner of every page (R28)", async ({ page, request }) => {
   const t = await createTable(request, { seats: ["open", "bot", "bot", "bot"] });
-  for (const path of ["/", "/about", "/play/" + t.tableId + "?token=" + t.seatTokens[0]]) {
+  for (const path of ["/", "/about", "/signup", "/signin", "/forgot-password", "/tables/" + t.tableId, "/play/" + t.tableId + "?token=" + t.seatTokens[0]]) {
     await page.goto(path);
     const b = await box(page.getByRole("button", { name: "中文" }));
     expect(b.y).toBeLessThanOrEqual(100);

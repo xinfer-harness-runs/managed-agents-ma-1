@@ -62,13 +62,14 @@ test("English and Chinese: the language button switches the whole page at once a
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
   await expect(page.getByRole("button", { name: "出牌" })).toBeVisible();
-  await page.goto("/");
+  // From group 2 the display name is asked on the sign-up page, and the home page needs a sign-in to start a table.
+  await page.goto("/signup");
   await expect(page.getByRole("textbox", { name: "昵称" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "和三个机器人开一桌" })).toBeVisible();
+  await page.goto("/");
   await expect(page.getByRole("link", { name: "关于" })).toBeVisible();
   await page.getByRole("button", { name: "English" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByRole("textbox", { name: "Display name" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "About" })).toBeVisible();
 });
 
 test("the About page introduces Guandan in English and Chinese (R29)", async ({ page }) => {

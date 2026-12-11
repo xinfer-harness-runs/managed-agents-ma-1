@@ -48,3 +48,38 @@ export async function playHand(page: Page, onTurn?: () => Promise<void>) {
   }
   throw new Error("the hand did not end");
 }
+
+let people = 0;
+export const newEmail = () => "e2e-" + Date.now().toString(36) + "-" + ++people + "-" + Math.random().toString(36).slice(2, 7) + "@example.com";
+
+/** The code in the newest email to an address (the test email provider keeps them). */
+export async function lastCode(request: APIRequestContext, email: string): Promise<string> {
+  let code: string | undefined;
+  await expect
+    .poll(async () => {
+      const list = await (await request.get("/test/emails?to=" + encodeURIComponent(email))).json();
+      code = list.length ? list[list.length - 1].text.match(/\d{6}/)?.[0] : undefined;
+      return code;
+    })
+    .toBeTruthy();
+  return code!;
+}
+
+/** Makes a confirmed account through the accounts interface. */
+export async function makeAccount(request: APIRequestContext, displayName: string) {
+  const email = newEmail();
+  const password = "password-" + Math.random().toString(36).slice(2, 8);
+  expect((await request.post("/api/signup", { data: { email, password, displayName } })).status()).toBe(201);
+  const code = await lastCode(request, email);
+  expect((await request.post("/api/signup/confirm", { data: { email, code } })).status()).toBe(200);
+  return { email, password, displayName };
+}
+
+/** Signs in on the page /signin, the way a person does, and waits for the home page. */
+export async function signInOnPage(page: Page, who: { email: string; password: string }) {
+  await page.goto("/signin");
+  await page.getByRole("textbox", { name: "Email" }).fill(who.email);
+  await page.getByRole("textbox", { name: "Password" }).fill(who.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("button", { name: "Start a table with three bots" })).toBeVisible();
+}

@@ -318,8 +318,9 @@ function SeatRegion(props: {
   const { role, lang, state, seat, place, table } = props;
   const name = roleName(role, lang);
   const last = state.lastPlays[seat];
-  const label =
-    role === "you" ? state.names[seat] || name : name + (state.kinds[seat] === "bot" ? " · " + t(lang, "bot") : "");
+  const kind = state.kinds[seat];
+  const who = kind === "bot" ? t(lang, "bot") : kind === "model" ? t(lang, "aiPlayer") : state.names[seat];
+  const label = role === "you" ? state.names[seat] || name : name + (who ? " · " + who : "");
   const active = state.pending.includes(seat);
   return (
     <section aria-label={name} className={"seat seat-" + role + (active ? " active" : "")}>

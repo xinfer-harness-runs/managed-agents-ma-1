@@ -57,6 +57,7 @@ button {
   line-height: 1.5;
 }
 
+.form,
 .home-form {
   display: flex;
   flex-direction: column;
@@ -64,12 +65,14 @@ button {
   max-width: 360px;
 }
 
+.form label,
 .home-form label {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
+.form input,
 .home-form input {
   font: inherit;
   padding: 8px;
@@ -81,6 +84,8 @@ button {
   width: 96px;
 }
 
+.form button,
+.actions button,
 .home-form button,
 .controls button {
   padding: 8px 18px;
@@ -92,6 +97,8 @@ button {
   cursor: pointer;
 }
 
+.form button:disabled,
+.actions button:disabled,
 .controls button:disabled {
   opacity: 0.45;
   cursor: default;
@@ -99,6 +106,52 @@ button {
 
 .error {
   color: #ffb4a8;
+}
+
+.note {
+  opacity: 0.85;
+}
+
+.links,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.links a {
+  padding: 6px 14px;
+  border: 1px solid #ffe08a;
+  border-radius: 8px;
+  text-decoration: none;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #ffe08a;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.turnstile {
+  min-height: 65px;
+}
+
+.seat-list {
+  padding-left: 1.5em;
+}
+
+.seat-item.empty,
+.seat-item.bot,
+.seat-item.model {
+  font-style: italic;
+}
+
+.invitations ul {
+  padding-left: 1.2em;
 }
 
 /* The table page. Every part has a fixed size, so nothing moves during a hand (R27). */

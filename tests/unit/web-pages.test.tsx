@@ -4,6 +4,7 @@ import { render, screen, fireEvent, act, cleanup, within } from "@testing-librar
 import { App } from "../../src/web/App.js";
 import { LangProvider } from "../../src/web/lang.js";
 import { nav } from "../../src/web/lib/nav.js";
+import { setAuth } from "../../src/web/lib/auth.js";
 import type { StateMsg } from "../../src/web/lib/types.js";
 
 class FakeSocket {
@@ -66,21 +67,34 @@ afterEach(() => {
 
 const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
 
+/** Signs this browser in, with a server that knows the account and has no invitations. */
+function signedIn(over: Record<string, () => Response> = {}) {
+  setAuth({ token: "tok", userId: "u1" });
+  const fetchMock = vi.fn(async (path: string, init: RequestInit = {}) => {
+    const key = (init.method ?? "GET") + " " + path;
+    if (over[key]) return over[key]();
+    if (key === "GET /api/users/u1") return new Response(JSON.stringify({ userId: "u1", displayName: "Mei", rating: 1500 }));
+    return new Response("[]");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
 describe("the home page (R20)", () => {
-  it("starts a table with three bots and opens the table page", async () => {
+  it("starts a table with three bots for a signed-in person and opens the table page", async () => {
     const go = vi.spyOn(nav, "go").mockImplementation(() => {});
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ tableId: "t9", seatToken: "s/1" }), { status: 201 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = signedIn({
+      "POST /api/bot-tables": () => new Response(JSON.stringify({ tableId: "t9", seatToken: "s/1" }), { status: 201 }),
+    });
     show("/");
-    fireEvent.change(screen.getByRole("textbox", { name: "Display name" }), { target: { value: "Mei" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start a table with three bots" })));
-    expect(fetchMock).toHaveBeenCalledWith("/api/bot-tables", expect.objectContaining({ method: "POST", body: JSON.stringify({ displayName: "Mei" }) }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/bot-tables", expect.objectContaining({ method: "POST" }));
     expect(go).toHaveBeenCalledWith("/play/t9?token=s%2F1");
     expect(screen.getByRole("link", { name: "About" }).getAttribute("href")).toBe("/about");
   });
 
   it("says so when the table can't be started", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+    signedIn({ "POST /api/bot-tables": () => new Response("{}", { status: 500 }) });
     show("/");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start a table with three bots" })));
     expect(screen.getByText("Could not start a table. Try again.")).toBeTruthy();
@@ -97,6 +111,7 @@ describe("the language button (R28)", () => {
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(localStorage.getItem("guandan.lang")).toBe("zh");
     cleanup();
+    signedIn();
     show("/");
     expect(screen.getByRole("button", { name: "和三个机器人开一桌" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "English" }));

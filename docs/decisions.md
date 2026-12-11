@@ -198,3 +198,24 @@ Decisions made while building, newest last. For each: the date, the decision, an
   never wait for a connection, so a seat that stops reading holds up nothing.
 - **Restart tests** run the server in its own process from the TypeScript sources through `tsx` (a dev dependency),
   and kill it with SIGKILL or stop it with SIGTERM.
+
+## 2026-12-11: Group 2, web pages
+
+- **The sign-in** is kept in `localStorage` under `guandan.auth` (token and user id). A call that answers `401`
+  forgets it, so a page signed out by a password reset shows the signed-out home page.
+- **Password boxes** are `<input type="password">` with `role="textbox"`, so section 4.5's "text box Password" is
+  found by its role and name while the password stays hidden.
+- **After sign-up**, with no email provider the page signs in at once and goes home; with one, it asks for the code
+  and signs in once the code is confirmed. With Turnstile set, signing in needs a new check, so the page says the
+  account is ready and the person signs in on `/signin`.
+- **`/signin?next=/tables/<id>`**: the private table's page sends a signed-out visitor to sign in and back, so the
+  link in an invitation email works. Only local paths are followed.
+- **Home page, signed in**: the account's display name and rating, "Sign out", the buttons "Start a table with three
+  bots" and "Create private table", and the list "Invitations", whose items read "Invited by: <creator's name>".
+- **The private table's page** lists the seats in a list named "seats"; the caller's own seat reads "<name> (you)".
+  Besides section 4.5's buttons the creator also has "Add bot", for a built-in bot in the lowest empty seat.
+- **The table page** shows a person's display name, "bot" or "AI player" next to each other seat's role.
+- **Browser tests** run the server with `EMAIL_PROVIDER=test` and `AI_MODEL=fake`, in a new schema of the database at
+  `DATABASE_URL` (made by `scripts/create-schema.mjs`), so each run starts from an empty database.
+- **Group 1's browser and page tests** of the home page now sign up first, and the check that the display name box
+  reads "昵称" moved to `/signup`, where the box now is.

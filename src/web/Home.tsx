@@ -1,48 +1,122 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { useLang } from "./lang.js";
-import { t } from "./lib/i18n.js";
+import { t, type Key } from "./lib/i18n.js";
+import { api, clearAuth, getAuth } from "./lib/auth.js";
+import { errorKey } from "./lib/errors.js";
 import { nav } from "./lib/nav.js";
 
+interface Invitation {
+  tableId: string;
+  creatorId: string;
+  creatorName: string;
+}
+
+/** R44: the list of invitations is asked for again this often. */
+export const INVITATIONS_POLL_MS = 5000;
+
+function SignedOut() {
+  const { lang } = useLang();
+  return (
+    <main className="page home">
+      <h1>{t(lang, "title")}</h1>
+      <p>{t(lang, "tagline")}</p>
+      <p>{t(lang, "signedOutHome")}</p>
+      <nav className="links">
+        <a href="/signin">{t(lang, "signIn")}</a>
+        <a href="/signup">{t(lang, "signUp")}</a>
+        <a href="/about">{t(lang, "about")}</a>
+      </nav>
+    </main>
+  );
+}
+
+/** The home page (R20, R31, R44): signed out, links to sign in and up; signed in, tables and invitations. */
 export function Home() {
   const { lang } = useLang();
-  const [name, setName] = useState("");
+  const [auth, setAuthState] = useState(getAuth);
+  const [me, setMe] = useState<{ displayName: string; rating: number } | null>(null);
+  const [invitations, setInvitations] = useState<Invitation[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<Key | null>(null);
 
-  async function start(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setFailed(false);
-    try {
-      const res = await fetch("/api/bot-tables", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName: name }),
+  useEffect(() => {
+    if (!auth) return;
+    let live = true;
+    const signedOut = () => live && setAuthState(null);
+    api("GET", "/api/users/" + encodeURIComponent(auth.userId)).then((r) => {
+      if (r.status === 401) signedOut();
+      else if (r.status === 200 && live) setMe(r.data);
+    });
+    const load = () =>
+      api("GET", "/api/invitations").then((r) => {
+        if (r.status === 401) signedOut();
+        else if (r.status === 200 && live) setInvitations(r.data);
       });
-      if (!res.ok) throw new Error(String(res.status));
-      const body = await res.json();
-      nav.go("/play/" + encodeURIComponent(body.tableId) + "?token=" + encodeURIComponent(body.seatToken));
-    } catch {
-      setFailed(true);
-      setBusy(false);
-    }
+    void load();
+    const id = setInterval(load, INVITATIONS_POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [auth]);
+
+  if (!auth) return <SignedOut />;
+
+  async function start(path: string, body: unknown, to: (data: { tableId: string; seatToken: string }) => string) {
+    setBusy(true);
+    setError(null);
+    const r = await api("POST", path, body);
+    if (r.status === 201) return nav.go(to(r.data));
+    if (r.status === 401) return setAuthState(null);
+    setError(r.status === 0 ? "startFailed" : errorKey(r) === "errGeneric" ? "startFailed" : errorKey(r));
+    setBusy(false);
+  }
+
+  const playUrl = (d: { tableId: string; seatToken: string }) =>
+    "/play/" + encodeURIComponent(d.tableId) + "?token=" + encodeURIComponent(d.seatToken);
+  const lobbyUrl = (d: { tableId: string }) => "/tables/" + encodeURIComponent(d.tableId);
+
+  function signOut() {
+    clearAuth();
+    setAuthState(null);
   }
 
   return (
     <main className="page home">
       <h1>{t(lang, "title")}</h1>
-      <p>{t(lang, "tagline")}</p>
-      <form onSubmit={start} className="home-form">
-        <label>
-          {t(lang, "displayName")}
-          <input type="text" value={name} maxLength={24} onChange={(e) => setName(e.target.value)} autoComplete="nickname" />
-        </label>
-        <button type="submit" disabled={busy}>
+      <p className="account">
+        {me && (
+          <>
+            {t(lang, "signedInAs")} <strong>{me.displayName}</strong> · {t(lang, "rating")} {me.rating}
+          </>
+        )}{" "}
+        <button type="button" className="link-button" onClick={signOut}>
+          {t(lang, "signOut")}
+        </button>
+      </p>
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={() => start("/api/bot-tables", {}, playUrl)}>
           {t(lang, "startTable")}
         </button>
-        {busy && <p>{t(lang, "starting")}</p>}
-        {failed && <p className="error">{t(lang, "startFailed")}</p>}
-      </form>
+        <button type="button" disabled={busy} onClick={() => start("/api/tables", { private: true }, lobbyUrl)}>
+          {t(lang, "createPrivate")}
+        </button>
+      </div>
+      {busy && <p>{t(lang, "starting")}</p>}
+      {error && <p className="error">{t(lang, error)}</p>}
+      <section className="invitations">
+        <h2 id="invitations-heading">{t(lang, "invitations")}</h2>
+        <ul aria-label={t(lang, "invitations")}>
+          {(invitations ?? []).map((i) => (
+            <li key={i.tableId}>
+              <a href={lobbyUrl(i)}>
+                {t(lang, "invitedBy")}: {i.creatorName}
+              </a>
+            </li>
+          ))}
+        </ul>
+        {invitations && invitations.length === 0 && <p className="note">{t(lang, "noInvitations")}</p>}
+      </section>
       <p>
         <a href="/about">{t(lang, "about")}</a>
       </p>

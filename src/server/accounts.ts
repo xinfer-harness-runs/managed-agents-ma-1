@@ -1,4 +1,4 @@
-import { HttpError, badRequest } from "./http.js";
+import { HttpError } from "./http.js";
 import { checkPassword, hashPassword, newSecret, sha256 } from "./passwords.js";
 import { randomInt } from "node:crypto";
 import type { CodePurpose, Store, User } from "./store.js";
@@ -28,7 +28,9 @@ export const normalEmail = (v: unknown) => str(v).trim().toLowerCase();
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function checkNewPassword(password: unknown): string {
-  if (typeof password !== "string" || password.length < 8) throw badRequest("The password needs at least 8 characters.");
+  if (typeof password !== "string" || password.length < 8) {
+    throw new HttpError(400, "shortPassword", "The password needs at least 8 characters.");
+  }
   return password;
 }
 
@@ -53,10 +55,10 @@ export class AccountService {
   async signup(body: Record<string, unknown>): Promise<{ userId: string }> {
     await this.human(body);
     const email = normalEmail(body.email);
-    if (!EMAIL.test(email) || email.length > 254) throw badRequest("Enter a valid email.");
+    if (!EMAIL.test(email) || email.length > 254) throw new HttpError(400, "badEmail", "Enter a valid email.");
     const password = checkNewPassword(body.password);
     const displayName = str(body.displayName).trim().slice(0, 24);
-    if (!displayName) throw badRequest("Enter a display name.");
+    if (!displayName) throw new HttpError(400, "badDisplayName", "Enter a display name.");
     const user = await this.store.createUser({
       email,
       passwordHash: await hashPassword(password),
