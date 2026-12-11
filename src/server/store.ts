@@ -52,6 +52,8 @@ export interface TableStore {
   save(table: TableRecord): Promise<void>;
   findByToken(token: string): Promise<{ tableId: string; seat: number } | null>;
   list(): Promise<TableRecord[]>;
+  /** The tables whose match isn't over. */
+  live(): Promise<TableRecord[]>;
 }
 
 /** Group 1's store: tables kept in memory, as JSON, so every read is a copy. */
@@ -77,5 +79,9 @@ export class MemoryStore implements TableStore {
 
   async list(): Promise<TableRecord[]> {
     return [...this.tables.values()].map((t) => JSON.parse(t) as TableRecord);
+  }
+
+  async live(): Promise<TableRecord[]> {
+    return (await this.list()).filter((t) => t.game.phase !== "matchOver");
   }
 }

@@ -87,3 +87,17 @@ Decisions made while building, newest last. For each: the date, the decision, an
 - Coverage counts every file under `src/` but the two entry points (`src/server/main.ts`, `src/web/main.tsx`),
   which only start the program. The React pages are covered by unit tests in jsdom with a fake WebSocket, and checked
   for real in the browser tests.
+
+## 2026-12-11: Group 2, Postgres
+
+- **Branch.** Group 2 is committed to `main` and pushed there too, like group 1: the session named no other branch.
+- **Library.** `pg` (node-postgres), with one pool of at most 10 connections (R49). Migrations are a list of SQL
+  steps in `src/server/db.ts`, recorded in `schema_migrations` and run while holding a Postgres advisory lock, so
+  servers that start together set the database up once.
+- **Tables in Postgres.** Each table is one row: its whole record (seats, settings, game state, turn clock) as
+  `jsonb`, its seat tokens in a `text[]` column with a GIN index, and a `live` flag that is false once the match is
+  over. The row is written after every accepted change and before any seat hears of it, so nothing a seat saw is lost.
+- **Without `DATABASE_URL`** the server keeps everything in memory, behind the same store interface. That keeps
+  `pnpm start` usable on a machine without Postgres; `pnpm test:all` and every real deployment set it.
+- **Tests and Postgres.** Each integration test server gets its own new schema in the database at `DATABASE_URL`
+  (through the connection's `search_path`), so tests don't see each other's tables and start from an empty database.

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { isFullDeck } from "../rules/cards.js";
 import { parseRank } from "../rules/cards.js";
 import { MemoryStore } from "./store.js";
+import { PgStore } from "./pgstore.js";
 import { TableService, type CreateTable, type Conn } from "./tables.js";
 import { WebSocketServer, type WebSocket } from "ws";
 
@@ -13,6 +14,8 @@ export interface ServerOptions {
   testMode: boolean;
   /** Folder of the built web app; when missing, no pages are served. */
   webDir?: string;
+  /** The Postgres database (R33). Without one, everything is kept in memory. */
+  databaseUrl?: string;
 }
 
 export interface RunningServer {
@@ -135,7 +138,8 @@ function parseTestTable(body: Record<string, unknown>): CreateTable {
 }
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
-  const tables = new TableService(new MemoryStore());
+  const store = opts.databaseUrl ? await PgStore.open(opts.databaseUrl) : new MemoryStore();
+  const tables = new TableService(store);
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -218,12 +222,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   return {
     url: "http://localhost:" + port,
     port,
-    close: () =>
-      new Promise<void>((resolve) => {
+    close: async () => {
+      await new Promise<void>((resolve) => {
         tables.close();
         for (const ws of wss.clients) ws.terminate();
         server.closeAllConnections();
         server.close(() => resolve());
-      }),
+      });
+      if (store instanceof PgStore) await store.close();
+    },
   };
 }

@@ -1,0 +1,52 @@
+import pg from "pg";
+
+/** R49: the server holds at most 10 connections to Postgres. */
+export const MAX_CONNECTIONS = 10;
+
+/** The database's changes, in order. Each runs once, in its own transaction. */
+export const MIGRATIONS: string[] = [
+  `CREATE TABLE tables (
+     id text PRIMARY KEY,
+     data jsonb NOT NULL,
+     tokens text[] NOT NULL DEFAULT '{}',
+     live boolean NOT NULL DEFAULT true,
+     updated_at timestamptz NOT NULL DEFAULT now()
+   );
+   CREATE INDEX tables_tokens ON tables USING gin (tokens);
+   CREATE INDEX tables_live ON tables (live) WHERE live;`,
+];
+
+/** Any number at all; it names the lock held while the database is set up. */
+const MIGRATION_LOCK = 4820193;
+
+export function openPool(url: string): pg.Pool {
+  const pool = new pg.Pool({ connectionString: url, max: MAX_CONNECTIONS });
+  // An idle connection that breaks must not crash the server; the pool replaces it.
+  pool.on("error", (err) => console.error("Postgres:", err.message));
+  return pool;
+}
+
+/** Sets up the database, or brings it up to date, while holding a lock so this happens once. */
+export async function migrate(pool: pg.Pool): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK]);
+    await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (id integer PRIMARY KEY)");
+    const done = new Set((await client.query("SELECT id FROM schema_migrations")).rows.map((r) => r.id as number));
+    for (let i = 0; i < MIGRATIONS.length; i++) {
+      if (done.has(i + 1)) continue;
+      await client.query("BEGIN");
+      try {
+        await client.query(MIGRATIONS[i]);
+        await client.query("INSERT INTO schema_migrations (id) VALUES ($1)", [i + 1]);
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      }
+    }
+  } finally {
+    await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK]).catch(() => undefined);
+    client.release();
+  }
+}
