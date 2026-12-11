@@ -192,7 +192,9 @@ export class TableService {
   /** The turn clock's actions (R13), for every seat still pending. */
   private async clockRanOut(rt: Runtime, key: string | null | undefined) {
     const rec = rt.rec;
-    if (rec.clockKey !== key || rec.deadline === null || rec.deadline > Date.now()) return;
+    if (rec.clockKey !== key || rec.deadline === null) return;
+    // Timers may fire a moment early.
+    if (rec.deadline > Date.now()) return this.schedule(rt);
     for (const { seat, action } of clockActions(rec.game)) {
       if (rec.clockKey !== key) break;
       if (action === null) {
