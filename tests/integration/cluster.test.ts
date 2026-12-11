@@ -180,3 +180,30 @@ describe("pnpm start:cluster: a copy stopped or frozen (R67, R72)", () => {
     expect((await fetch(cluster.url + "/health")).status).toBe(200);
   }, 40000);
 });
+
+describe("pnpm start:cluster: many people at once (R74)", () => {
+  const cluster = new Cluster();
+  beforeAll(() => cluster.start(), 60000);
+  afterAll(() => cluster.stop(), 20000);
+
+  it("when a copy that runs 100 tables of four people is killed, all 400 are back within 15 seconds", async () => {
+    const [c1, c2] = cluster.copies;
+    await post(c2.url, "/test/load", { cpu: 0.97, memory: 0.1 });
+    const made = await Promise.all(Array.from({ length: 100 }, () => createTable(cluster.url, { seats: ["open", "open", "open", "open"] })));
+    await post(c2.url, "/test/load", { cpu: 0.05, memory: 0.1 });
+    for (const t of made.slice(0, 5)) expect(await where(cluster.url, t.tableId)).toBe(c1.name);
+    const tokens = made.flatMap((t) => t.seatTokens as string[]);
+    const seats = await Promise.all(tokens.map((tok) => SeatClient.connect(cluster.url, tok)));
+    await Promise.all(seats.map((s) => s.nextState()));
+    expect((await (await fetch(c1.url + "/health")).json()).tables).toBe(100);
+
+    const t0 = Date.now();
+    cluster.signal(c1.name, "SIGKILL");
+    await Promise.all(seats.map((s) => s.waitClosed(10000)));
+    const back = await Promise.all(tokens.map((tok) => reconnect(cluster.url, tok)));
+    expect(Date.now() - t0).toBeLessThan(15000);
+    expect(back.every((b) => b.state.phase === "waiting")).toBe(true);
+    expect((await (await fetch(c2.url + "/health")).json()).tables).toBe(100);
+    back.forEach((b) => b.seat.close());
+  }, 60000);
+});
