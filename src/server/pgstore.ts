@@ -1,6 +1,13 @@
 import type pg from "pg";
 import { migrate, openPool } from "./db.js";
-import { MAX_CODE_TRIES, newUserId, type CodePurpose, type NewUser, type Store, type TableRecord, type User } from "./store.js";
+import {
+  HOUR_MS,
+  INVITE_EMAILS_PER_HOUR,
+  MAX_CODE_TRIES,
+  newUserId,
+  type CodePurpose,
+  type Invitation,
+  type NewUser, type Store, type TableRecord, type User } from "./store.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toUser(r: any): User {
@@ -43,10 +50,10 @@ export class PgStore implements Store {
   async save(t: TableRecord): Promise<void> {
     const tokens = t.seats.map((s) => s.token).filter((x): x is string => !!x);
     await this.pool.query(
-      `INSERT INTO tables (id, data, tokens, live, updated_at) VALUES ($1, $2, $3, $4, now())
+      `INSERT INTO tables (id, data, tokens, live, started, updated_at) VALUES ($1, $2, $3, $4, $5, now())
        ON CONFLICT (id) DO UPDATE SET data = excluded.data, tokens = excluded.tokens, live = excluded.live,
-         updated_at = now()`,
-      [t.id, JSON.stringify(t), tokens, isLive(t)],
+         started = excluded.started, updated_at = now()`,
+      [t.id, JSON.stringify(t), tokens, isLive(t), t.lobby?.started ?? true],
     );
   }
 
@@ -129,6 +136,40 @@ export class PgStore implements Store {
       [email, purpose, codeHash, new Date(now), MAX_CODE_TRIES],
     );
     return rows[0]?.used === true;
+  }
+
+  async addInvitation(tableId: string, userId: string, creatorId: string, at: number): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO invitations (table_id, user_id, creator_id, created_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (table_id, user_id) DO UPDATE SET created_at = excluded.created_at`,
+      [tableId, userId, creatorId, new Date(at)],
+    );
+  }
+
+  async invitationsFor(userId: string): Promise<Invitation[]> {
+    const { rows } = await this.pool.query(
+      `SELECT i.table_id, i.creator_id, u.display_name FROM invitations i
+       JOIN tables t ON t.id = i.table_id
+       JOIN users u ON u.id = i.creator_id
+       WHERE i.user_id = $1 AND NOT t.started
+       ORDER BY i.created_at DESC`,
+      [userId],
+    );
+    return rows.map((r) => ({ tableId: r.table_id, creatorId: r.creator_id, creatorName: r.display_name }));
+  }
+
+  async takeInviteEmail(userId: string, now: number): Promise<boolean> {
+    return this.tx(async (c) => {
+      // One account's invitations take turns, so two at the same moment can't both slip under the limit.
+      await c.query("SELECT pg_advisory_xact_lock(hashtext('invite:' || $1))", [userId]);
+      const { rows } = await c.query(
+        "SELECT count(*)::int AS n FROM invite_emails WHERE user_id = $1 AND sent_at > $2",
+        [userId, new Date(now - HOUR_MS)],
+      );
+      if (rows[0].n >= INVITE_EMAILS_PER_HOUR) return false;
+      await c.query("INSERT INTO invite_emails (user_id, sent_at) VALUES ($1, $2)", [userId, new Date(now)]);
+      return true;
+    });
   }
 
   /** Runs work in one transaction. */

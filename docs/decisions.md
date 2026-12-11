@@ -129,3 +129,23 @@ Decisions made while building, newest last. For each: the date, the decision, an
   pages can show the code steps, the "Forgot password?" link and the widget.
 - **The clock** of the accounts (code expiry, the invitation emails' hour) can be replaced in `startServer`, so tests
   can move time forward.
+
+## 2026-12-11: Group 2, private tables
+
+- **Tables that aren't private.** `POST /api/tables` makes a private table unless the body says `"private": false`;
+  anyone signed in may join a table that isn't private. Section 4.4's `403` for "private and not invited" implies such
+  tables, and they cost nothing more.
+- **Before the match starts** the table exists with phase `waiting`; the creator sits in seat 0 and the other seats
+  are `"empty"`. Seat tokens connect at once and get the waiting state. `POST .../start` deals the first hand, and the
+  table then runs like any other (the next deal after 5 seconds, R15).
+- **Invitations** may be sent only before the match starts (`409` after), and only to an existing account (`404`). The
+  checks run in this order: sign-in token, Turnstile (with an email provider), the table (`404`), the creator
+  (`403`), the invited email (`404`), the match not started (`409`), the hourly limit (`429`). A refused invitation
+  counts nothing and invites no one. Inviting the same person again sends another email and counts toward the limit.
+- **The limit's count** is kept in Postgres, one row per invitation email; one account's invitations take turns under
+  an advisory lock, so two at the same moment can't both pass the 16th.
+- **Links in emails** use `PUBLIC_URL` when it is set, otherwise `http://` and the request's `Host` header.
+- **`GET /api/tables/<id>`** (not in the spec) gives a private table's page its seats, whether the match started, and
+  the caller's seat and seat token. Creators, invited people and seated players may read it; others get `403`.
+- **The pages poll.** The private table's page asks for the table every 2 seconds, and the home page asks for the
+  invitations every 5 seconds (R44 allows 10), instead of a second live channel next to the seat protocol.

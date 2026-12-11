@@ -38,6 +38,21 @@ export const MIGRATIONS: string[] = [
      used boolean NOT NULL DEFAULT false,
      PRIMARY KEY (email, purpose)
    );`,
+  `ALTER TABLE tables ADD COLUMN started boolean NOT NULL DEFAULT true;
+   CREATE TABLE invitations (
+     table_id text NOT NULL,
+     user_id text NOT NULL,
+     creator_id text NOT NULL,
+     created_at timestamptz NOT NULL,
+     PRIMARY KEY (table_id, user_id)
+   );
+   CREATE INDEX invitations_user ON invitations (user_id, created_at DESC);
+   CREATE TABLE invite_emails (
+     id bigserial PRIMARY KEY,
+     user_id text NOT NULL,
+     sent_at timestamptz NOT NULL
+   );
+   CREATE INDEX invite_emails_user ON invite_emails (user_id, sent_at);`,
 ];
 
 /** Any number at all; it names the lock held while the database is set up. */

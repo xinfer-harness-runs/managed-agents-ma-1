@@ -10,6 +10,7 @@ import { TableService, type CreateTable, type Conn } from "./tables.js";
 import { WebSocketServer, type WebSocket } from "ws";
 import { HttpError, badRequest, bearer, readJson, sendJson } from "./http.js";
 import { AccountService } from "./accounts.js";
+import { Lobby } from "./lobby.js";
 import { TestMailer, makeMailer, type EmailSettings } from "./mail.js";
 import type { TurnstileSettings } from "./turnstile.js";
 import type { User } from "./store.js";
@@ -36,6 +37,8 @@ export interface ServerOptions {
   turnstile?: TurnstileSettings;
   /** The time, in ms since the epoch; tests move it. */
   clock?: () => number;
+  /** The address the product is served at, for links in emails (`PUBLIC_URL`). */
+  publicUrl?: string;
 }
 
 export interface RunningServer {
@@ -141,6 +144,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const mailer = opts.email ? makeMailer(opts.email) : null;
   const accounts = new AccountService(store, { mailer, turnstile: opts.turnstile ?? null, clock: opts.clock ?? Date.now });
   const ok = { status: 200, body: { ok: true } };
+  const clock = opts.clock ?? Date.now;
+  const lobby = new Lobby(tables, store, { mailer, turnstile: opts.turnstile ?? null, clock, publicUrl: opts.publicUrl });
+  const tablePath = (rest: string) => new RegExp("^/api/tables/([^/]+)" + rest + "$");
   const routes: Route[] = [
     { method: "POST", pattern: /^\/api\/signup$/, auth: false, run: async ({ req }) => ({ status: 201, body: await accounts.signup(await readJson(req)) }) },
     { method: "POST", pattern: /^\/api\/signin$/, auth: false, run: async ({ req }) => ({ status: 200, body: await accounts.signin(await readJson(req)) }) },
@@ -165,6 +171,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return { status: 201, body: { tableId: created.tableId, matchId: created.matchId, seat: 0, seatToken: created.seatTokens[0] } };
       },
     },
+    { method: "POST", pattern: /^\/api\/tables$/, auth: true, run: async ({ req, user }) => ({ status: 201, body: await lobby.create(user, await readJson(req)) }) },
+    { method: "GET", pattern: tablePath(""), auth: true, run: async ({ user, params }) => ({ status: 200, body: await lobby.view(user, params[0]) }) },
+    {
+      method: "POST",
+      pattern: tablePath("/invite"),
+      auth: true,
+      run: async ({ req, user, params }) => (await lobby.invite(user, params[0], await readJson(req), req), ok),
+    },
+    { method: "POST", pattern: tablePath("/join"), auth: true, run: async ({ user, params }) => ({ status: 200, body: await lobby.join(user, params[0]) }) },
+    {
+      method: "POST",
+      pattern: tablePath("/seats/([^/]+)/ai"),
+      auth: true,
+      run: async ({ req, user, params }) => (await lobby.fillSeat(user, params[0], params[1], await readJson(req)), ok),
+    },
+    { method: "POST", pattern: tablePath("/start"), auth: true, run: async ({ user, params }) => ({ status: 200, body: await lobby.start(user, params[0]) }) },
+    { method: "GET", pattern: /^\/api\/invitations$/, auth: true, run: async ({ user }) => ({ status: 200, body: await lobby.invitations(user) }) },
   ];
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse) {

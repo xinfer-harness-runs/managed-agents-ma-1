@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { makeDeck, shuffle } from "../rules/cards.js";
 import { act, clockActions, dealHand, newMatch, pendingSeats, type Action, type GameState } from "../rules/game.js";
-import type { SeatKind, TableRecord, TableStore } from "./store.js";
+import type { LobbyInfo, SeatKind, TableRecord, TableStore } from "./store.js";
 import { stateFor } from "./view.js";
 import { BotConn } from "./bot.js";
 
@@ -50,6 +50,7 @@ export interface CreateTable {
   botDelayMs?: number;
   aiModel?: string | null;
   test?: boolean;
+  lobby?: LobbyInfo;
 }
 
 interface Runtime {
@@ -59,6 +60,8 @@ interface Runtime {
   dealTimer?: NodeJS.Timeout;
   /** Serializes the work on one table. */
   queue: Promise<unknown>;
+  /** The seats a bot or AI player in the server plays. */
+  bots: Set<number>;
 }
 
 /** R15: the next hand is dealt 5 seconds after a hand ends. */
@@ -78,6 +81,10 @@ export class TableService {
   private counter = 0;
 
   constructor(private store: TableStore) {}
+
+  newSeatToken() {
+    return newToken();
+  }
 
   async create(opts: CreateTable): Promise<{ tableId: string; matchId: string; seatTokens: (string | null)[] }> {
     this.counter += 1;
@@ -105,12 +112,11 @@ export class TableService {
       timeoutSeq: 0,
       version: 0,
       clockKey: null,
+      lobby: opts.lobby ?? null,
     };
     await this.store.save(rec);
-    const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve() };
-    this.runtimes.set(id, rt);
-    this.seatBots(rt);
-    if (!rec.settings.test) await this.exclusive(rt, () => this.deal(rt));
+    const rt = this.newRuntime(rec);
+    if (!rec.settings.test && (!rec.lobby || rec.lobby.started)) await this.exclusive(rt, () => this.deal(rt));
     return { tableId: id, matchId: rec.matchId, seatTokens: rec.seats.map((s) => s.token) };
   }
 
@@ -215,7 +221,8 @@ export class TableService {
     const { botDelayMs, clockSeconds } = rt.rec.settings;
     const delay = Math.min(botDelayMs, (clockSeconds * 1000) / 2);
     rt.rec.seats.forEach((s, seat) => {
-      if (s.kind !== "bot" && s.kind !== "model") return;
+      if ((s.kind !== "bot" && s.kind !== "model") || rt.bots.has(seat)) return;
+      rt.bots.add(seat);
       const bot = new BotConn(delay, (conn, raw) => void this.receive(conn, raw));
       this.attach(rt, seat, bot);
     });
@@ -232,10 +239,36 @@ export class TableService {
     if (known) return known;
     const rec = await this.store.get(id);
     if (!rec) return null;
-    const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve() };
-    this.runtimes.set(id, rt);
+    return this.runtimes.get(id) ?? this.newRuntime(rec);
+  }
+
+  private newRuntime(rec: TableRecord): Runtime {
+    const rt: Runtime = { rec, conns: new Map(), queue: Promise.resolve(), bots: new Set() };
+    this.runtimes.set(rec.id, rt);
     this.seatBots(rt);
     return rt;
+  }
+
+  /** The table's record, to read; null for an unknown table. */
+  async record(id: string): Promise<TableRecord | null> {
+    return (await this.runtime(id))?.rec ?? null;
+  }
+
+  /**
+   * Changes a table, one change at a time, then saves it and tells every seat. `change` checks first and throws
+   * before it changes anything. A table whose lobby starts is dealt. Null for an unknown table.
+   */
+  async update<T>(id: string, change: (rec: TableRecord) => T): Promise<{ value: T } | null> {
+    const rt = await this.runtime(id);
+    if (!rt) return null;
+    return this.exclusive(rt, async () => {
+      const wasStarted = rt.rec.lobby?.started;
+      const value = change(rt.rec);
+      this.seatBots(rt);
+      if (rt.rec.lobby && !wasStarted && rt.rec.lobby.started) await this.deal(rt);
+      else await this.changed(rt);
+      return { value };
+    });
   }
 
   /** Runs work on a table, one piece at a time. */

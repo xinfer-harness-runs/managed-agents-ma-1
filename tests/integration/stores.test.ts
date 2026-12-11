@@ -127,3 +127,37 @@ describe.each(kinds)("the %s store keeps email codes (R37)", (_name, make) => {
     expect(await store.useCode("c@x.org", "reset", "good2", 0)).toBe(true);
   });
 });
+
+describe.each(kinds)("the %s store keeps invitations (R39, R44)", (_name, make) => {
+  let store: AnyStore;
+  beforeAll(async () => (store = await make()));
+  afterAll(async () => store.close?.());
+
+  it("lists the invitations to tables whose match hasn't started, newest first", async () => {
+    const creator = (await store.createUser({ email: "boss@x.org", passwordHash: "h", displayName: "Boss", confirmed: true }))!;
+    const lobby = (id: string, started: boolean) => ({
+      ...record(id, ["k" + id, null, null, null]),
+      lobby: { private: true, creatorId: creator.id, started, invited: ["g"] },
+    });
+    await store.save(lobby("L1", false));
+    await store.save(lobby("L2", false));
+    await store.save(lobby("L3", true));
+    await store.addInvitation("L1", "g", creator.id, 1000);
+    await store.addInvitation("L2", "g", creator.id, 2000);
+    await store.addInvitation("L3", "g", creator.id, 3000);
+    expect(await store.invitationsFor("g")).toEqual([
+      { tableId: "L2", creatorId: creator.id, creatorName: "Boss" },
+      { tableId: "L1", creatorId: creator.id, creatorName: "Boss" },
+    ]);
+    await store.addInvitation("L1", "g", creator.id, 4000);
+    expect((await store.invitationsFor("g")).map((i) => i.tableId)).toEqual(["L1", "L2"]);
+    expect(await store.invitationsFor("nobody")).toEqual([]);
+  });
+
+  it("counts at most 16 invitation emails in 60 minutes for each account", async () => {
+    for (let i = 0; i < 16; i++) expect(await store.takeInviteEmail("u1", 1_000_000 + i)).toBe(true);
+    expect(await store.takeInviteEmail("u1", 1_000_100)).toBe(false);
+    expect(await store.takeInviteEmail("u2", 1_000_100)).toBe(true);
+    expect(await store.takeInviteEmail("u1", 1_000_000 + 60 * 60 * 1000 + 1)).toBe(true);
+  });
+});

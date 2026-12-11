@@ -1,7 +1,16 @@
 import { randomBytes } from "node:crypto";
 import type { GameState } from "../rules/game.js";
 
-export type SeatKind = "open" | "bot" | "model" | "user";
+export type SeatKind = "open" | "bot" | "model" | "user" | "empty";
+
+/** A table made through the accounts interface, before and after its match starts (R31, R32). */
+export interface LobbyInfo {
+  private: boolean;
+  creatorId: string;
+  started: boolean;
+  /** The accounts the creator invited. */
+  invited: string[];
+}
 
 export interface SeatRecord {
   kind: SeatKind;
@@ -45,6 +54,8 @@ export interface TableRecord {
   version: number;
   /** Which wait the deadline belongs to. */
   clockKey?: string | null;
+  /** Set for tables made with `POST /api/tables`. */
+  lobby?: LobbyInfo | null;
 }
 
 /** The one interface all game state sits behind (R14). */
@@ -93,6 +104,24 @@ export interface AccountStore {
 
 export type CodePurpose = "signup" | "reset";
 
+export interface Invitation {
+  tableId: string;
+  creatorId: string;
+  creatorName: string;
+}
+
+/** Private tables' invitations (R31, R39, R44). */
+export interface InvitationStore {
+  addInvitation(tableId: string, userId: string, creatorId: string, at: number): Promise<void>;
+  /** The invitations to tables whose match hasn't started, newest first. */
+  invitationsFor(userId: string): Promise<Invitation[]>;
+  /** Counts one invitation email, unless the account has sent 16 in the last 60 minutes (R39): then false. */
+  takeInviteEmail(userId: string, now: number): Promise<boolean>;
+}
+
+export const INVITE_EMAILS_PER_HOUR = 16;
+export const HOUR_MS = 60 * 60 * 1000;
+
 /** Five wrong tries end a code (R37). */
 export const MAX_CODE_TRIES = 5;
 
@@ -103,7 +132,7 @@ interface CodeRecord {
   used: boolean;
 }
 
-export type Store = TableStore & AccountStore;
+export type Store = TableStore & AccountStore & InvitationStore;
 
 const newUserId = () => "u" + randomBytes(8).toString("hex");
 export { newUserId };
@@ -113,6 +142,32 @@ export class MemoryStore implements Store {
   private users = new Map<string, User>();
   private sessions = new Map<string, string>();
   private codes = new Map<string, CodeRecord>();
+  private invitations: { tableId: string; userId: string; creatorId: string; at: number }[] = [];
+  private inviteEmails = new Map<string, number[]>();
+
+  async addInvitation(tableId: string, userId: string, creatorId: string, at: number): Promise<void> {
+    this.invitations = this.invitations.filter((i) => !(i.tableId === tableId && i.userId === userId));
+    this.invitations.push({ tableId, userId, creatorId, at });
+  }
+
+  async invitationsFor(userId: string): Promise<Invitation[]> {
+    const out: (Invitation & { at: number })[] = [];
+    for (const i of this.invitations) {
+      if (i.userId !== userId) continue;
+      const table = await this.get(i.tableId);
+      if (!table || table.lobby?.started !== false) continue;
+      const creator = await this.userById(i.creatorId);
+      out.push({ tableId: i.tableId, creatorId: i.creatorId, creatorName: creator?.displayName ?? "", at: i.at });
+    }
+    return out.sort((a, b) => b.at - a.at).map(({ at: _at, ...rest }) => rest);
+  }
+
+  async takeInviteEmail(userId: string, now: number): Promise<boolean> {
+    const recent = (this.inviteEmails.get(userId) ?? []).filter((t) => t > now - HOUR_MS);
+    if (recent.length >= INVITE_EMAILS_PER_HOUR) return false;
+    this.inviteEmails.set(userId, [...recent, now]);
+    return true;
+  }
 
   async putCode(email: string, purpose: CodePurpose, codeHash: string, expiresAt: number): Promise<void> {
     this.codes.set(purpose + ":" + email, { codeHash, expiresAt, tries: 0, used: false });
