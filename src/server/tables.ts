@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { makeDeck, shuffle } from "../rules/cards.js";
-import { act, dealHand, newMatch, type Action } from "../rules/game.js";
+import { act, clockActions, dealHand, newMatch, pendingSeats, type Action, type GameState } from "../rules/game.js";
 import type { SeatKind, TableRecord, TableStore } from "./store.js";
 import { stateFor } from "./view.js";
 import { BotConn } from "./bot.js";
@@ -55,8 +55,20 @@ export interface CreateTable {
 interface Runtime {
   rec: TableRecord;
   conns: Map<Conn, number>;
+  clockTimer?: NodeJS.Timeout;
+  dealTimer?: NodeJS.Timeout;
   /** Serializes the work on one table. */
   queue: Promise<unknown>;
+}
+
+/** R15: the next hand is dealt 5 seconds after a hand ends. */
+const NEXT_DEAL_MS = 5000;
+
+/** Names the wait the turn clock times: a new key starts a full turn. */
+function clockKey(g: GameState): string | null {
+  if (pendingSeats(g).length === 0) return null;
+  if (g.phase === "play") return [g.handNumber, g.phase, g.turn, g.plays, g.trick.passed.length].join(":");
+  return g.handNumber + ":" + g.phase;
 }
 
 const newToken = () => randomBytes(24).toString("base64url");
@@ -141,12 +153,58 @@ export class TableService {
     });
   }
 
-  /** Saves the table and sends every connected seat its new state. */
+  /** Sets the turn clock, saves the table and sends every connected seat its new state. */
   private async changed(rt: Runtime) {
-    rt.rec.version += 1;
-    await this.store.save(rt.rec);
+    const rec = rt.rec;
     const now = Date.now();
-    for (const [conn, seat] of rt.conns) conn.send(JSON.stringify(stateFor(rt.rec, seat, now)));
+    const key = clockKey(rec.game);
+    if (key !== rec.clockKey) {
+      rec.clockKey = key;
+      rec.deadline = key === null ? null : now + rec.settings.clockSeconds * 1000;
+    }
+    rec.version += 1;
+    await this.store.save(rec);
+    for (const [conn, seat] of rt.conns) conn.send(JSON.stringify(stateFor(rec, seat, now)));
+    this.schedule(rt);
+  }
+
+  private schedule(rt: Runtime) {
+    const rec = rt.rec;
+    clearTimeout(rt.clockTimer);
+    const waiting = rec.timeout?.action === "wait";
+    if (rec.deadline !== null && !waiting) {
+      const key = rec.clockKey;
+      rt.clockTimer = setTimeout(() => {
+        void this.exclusive(rt, () => this.clockRanOut(rt, key));
+      }, Math.max(0, rec.deadline - Date.now()));
+    }
+    if (rec.game.phase === "handOver" && !rec.settings.test && !rt.dealTimer) {
+      rt.dealTimer = setTimeout(() => {
+        rt.dealTimer = undefined;
+        void this.exclusive(rt, async () => {
+          if (rt.rec.game.phase === "handOver") await this.deal(rt);
+        });
+      }, NEXT_DEAL_MS);
+    }
+  }
+
+  /** The turn clock's actions (R13), for every seat still pending. */
+  private async clockRanOut(rt: Runtime, key: string | null | undefined) {
+    const rec = rt.rec;
+    if (rec.clockKey !== key || rec.deadline === null || rec.deadline > Date.now()) return;
+    for (const { seat, action } of clockActions(rec.game)) {
+      if (rec.clockKey !== key) break;
+      if (action === null) {
+        rec.timeout = { seat, action: "wait" };
+      } else {
+        const result = act(rec.game, seat, action);
+        if (!result.ok) continue;
+        rec.game = result.state;
+        rec.timeout = { seat, action: action.type as "pass" | "tribute" | "returnTribute" };
+      }
+      rec.timeoutSeq += 1;
+      await this.changed(rt);
+    }
   }
 
   /** Built-in bots sit in the bot seats. Group 1 plays AI player seats with the same bots. */
@@ -217,7 +275,11 @@ export class TableService {
   }
 
   close() {
-    for (const rt of this.runtimes.values()) for (const conn of rt.conns.keys()) if (conn instanceof BotConn) conn.stop();
+    for (const rt of this.runtimes.values()) {
+      clearTimeout(rt.clockTimer);
+      clearTimeout(rt.dealTimer);
+      for (const conn of rt.conns.keys()) if (conn instanceof BotConn) conn.stop();
+    }
   }
 }
 

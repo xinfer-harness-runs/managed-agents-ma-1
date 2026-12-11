@@ -40,7 +40,8 @@ export function stateFor(rec: TableRecord, seat: number, now: number) {
     handNumber: g.handNumber,
     plays: g.plays,
     clockSeconds: rec.settings.clockSeconds,
-    clockMsLeft: rec.deadline === null || pending.length === 0 ? null : Math.max(0, rec.deadline - now),
+    clockMsLeft:
+      rec.deadline === null || pending.length === 0 ? null : rec.timeout?.action === "wait" ? 0 : Math.max(0, rec.deadline - now),
     timeoutSeq: rec.timeoutSeq,
     names: rec.seats.map((s) => s.name),
     kinds: rec.seats.map((s) => (s.kind === "user" ? "open" : s.kind)),
