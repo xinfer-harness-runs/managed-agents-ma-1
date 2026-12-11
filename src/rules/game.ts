@@ -315,8 +315,13 @@ export function levelChange(order: number[]): { team: 0 | 1; up: number } {
 function endHand(s: GameState) {
   s.finished = finishOrder(s.finished, s.hands.map((h) => h.length));
   const { team, up } = levelChange(s.finished);
+  s.turn = null;
+  if (s.handLevel === 14 && s.levels[team] === 14 && up >= 2) {
+    s.winner = team;
+    s.phase = "matchOver";
+    return;
+  }
   s.levels[team] = Math.min(14, s.levels[team] + up);
   s.levelTeam = team;
   s.phase = "handOver";
-  s.turn = null;
 }
