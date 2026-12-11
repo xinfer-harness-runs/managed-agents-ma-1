@@ -4,7 +4,8 @@ import { SeatClient, createTable, post } from "./client.js";
 import type { RunningServer } from "../../src/server/app.js";
 import { TableService } from "../../src/server/tables.js";
 import { MemoryStore } from "../../src/server/store.js";
-import type { ModelPlayer } from "../../src/server/ai.js";
+import { makeModel, type ModelPlayer } from "../../src/server/ai.js";
+import { api, signUp } from "./accounts.js";
 
 /** Plays a hand with one open seat that leads its first card and otherwise passes, and returns every state it saw. */
 async function playWithAis(server: RunningServer, aiModel: string) {
@@ -66,6 +67,28 @@ describe("AI players with the fake models (R40 to R42)", () => {
     expect(onlySingles(msgs)).toBe(true);
     await own.close();
   });
+});
+
+describe("an outside program (R43)", () => {
+  it("signs in, takes a seat with its account's seat token and plays through the seat protocol", async () => {
+    const server = await start({ testMode: false });
+    const { token } = await signUp(server.url, { displayName: "Program" });
+    const table = await (await api(server.url, "POST", "/api/bot-tables", token, {})).json();
+    const program = await SeatClient.connect(server.url, table.seatToken);
+    let moves = 0;
+    while (moves < 2) {
+      const s = await program.nextState(() => true, 10000);
+      if (s.pending.includes(0) && s.version === program.latestState().version) {
+        program.send(await makeModel("fake").decide(s, new AbortController().signal));
+        // The server accepts it: the next state no longer waits on this seat for the same turn.
+        await program.nextState((m) => m.version > s.version);
+        moves++;
+      }
+    }
+    expect(program.messages.some((m) => m.type === "error")).toBe(false);
+    program.close();
+    await server.close();
+  }, 30000);
 });
 
 describe("an AI player whose answer comes later than the turn clock (R42)", () => {
