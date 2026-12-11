@@ -6,6 +6,8 @@ import { errorKey } from "./lib/errors.js";
 import { useConfig } from "./lib/config.js";
 import { nav } from "./lib/nav.js";
 import { Turnstile } from "./Turnstile.js";
+import { voice } from "./lib/voice.js";
+import { MicAlert, VoiceControls, micProblemKey } from "./VoiceControls.js";
 
 interface SeatView {
   kind: "user" | "bot" | "model" | "empty";
@@ -17,6 +19,7 @@ interface TableView {
   tableId: string;
   private: boolean;
   started: boolean;
+  roomVoice?: boolean;
   seats: SeatView[];
   you: { seat: number | null; seatToken: string | null; creator: boolean; invited: boolean };
 }
@@ -36,6 +39,7 @@ export function PrivateTable({ tableId }: { tableId: string }) {
   const [busy, setBusy] = useState(false);
   const [human, setHuman] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  const [micProblem, setMicProblem] = useState<Key | null>(null);
 
   const load = useCallback(async () => {
     const r = await api("GET", "/api/tables/" + encodeURIComponent(tableId));
@@ -97,6 +101,24 @@ export function PrivateTable({ tableId }: { tableId: string }) {
     return r.status === 200;
   }
 
+  /** R55: at a table with room voice, the microphone first; a refusal takes no seat. */
+  async function join() {
+    setMicProblem(null);
+    const withVoice = !!view!.roomVoice;
+    if (withVoice) {
+      const mic = await voice.prepare();
+      if (mic !== "ok") return setMicProblem(micProblemKey(mic));
+    }
+    setBusy(true);
+    setMessage(null);
+    const r = await api("POST", "/api/tables/" + encodeURIComponent(tableId) + "/join");
+    if (r.status === 200 && withVoice) void voice.attach(tableId, r.data.seatToken, { fresh: true });
+    else voice.release();
+    if (r.status !== 200) setMessage(errorKey(r));
+    await load();
+    setBusy(false);
+  }
+
   const humanCheck = config?.email && config.turnstileSiteKey ? config.turnstileSiteKey : null;
 
   async function invite(e: FormEvent) {
@@ -153,11 +175,13 @@ export function PrivateTable({ tableId }: { tableId: string }) {
 
       {!view.you.creator && view.you.seat === null && !view.started && (
         <div className="actions">
-          <button type="button" disabled={busy || full} onClick={() => act("POST", "/join")}>
+          <button type="button" disabled={busy || full} onClick={join}>
             {t(lang, "join")}
           </button>
         </div>
       )}
+      {micProblem && <MicAlert problem={micProblem} />}
+      {view.roomVoice && view.you.seatToken && <VoiceControls tableId={tableId} token={view.you.seatToken} />}
 
       {!view.you.creator && view.you.seat !== null && !view.started && <p>{t(lang, "waitingForCreator")}</p>}
       {view.started && <p>{t(lang, "matchStarted")}</p>}

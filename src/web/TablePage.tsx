@@ -9,6 +9,7 @@ import { cardName, cardsLeftText, levelsText, placeText, roleName, t, type Lang 
 import { roleOf, seatOf, type Role } from "./lib/seats.js";
 import { allowedCards, places, receivedCard, tableCards, tributeStatus, turnText, warningText } from "./lib/table.js";
 import type { StateMsg, TimeoutInfo } from "./lib/types.js";
+import { VoiceControls } from "./VoiceControls.js";
 
 const ROLES: Role[] = ["partner", "previousOpponent", "nextOpponent", "you"];
 
@@ -303,6 +304,7 @@ export function TablePage({ tableId }: { tableId: string }) {
           );
         })}
       </section>
+      {state.roomVoice && <VoiceControls tableId={tableId} token={token} />}
     </main>
   );
 }

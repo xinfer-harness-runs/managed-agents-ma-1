@@ -41,4 +41,6 @@ export interface StateMsg {
   names: (string | null)[];
   kinds: string[];
   topReading: { type: string; value: number; size: number } | null;
+  /** The table has room voice (R54). */
+  roomVoice?: boolean;
 }

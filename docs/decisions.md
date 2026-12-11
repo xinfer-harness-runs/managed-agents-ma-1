@@ -252,3 +252,42 @@ Decisions made while building, newest last. For each: the date, the decision, an
   that reads too slowly (64 KB waiting) is dropped, not queued: it is live.
 - **Pings and stopping.** Voice connections are pinged and ended like seat connections (R48), and closed with
   `1012` on SIGTERM, so pages reconnect.
+
+## 2026-12-11: Room voice, the pages
+
+- **Sending.** The page takes the microphone with echo cancellation, noise suppression and automatic gain, and
+  reads it through an audio worklet at 48 kHz. Frames of 60 ms go through a silence gate: a frame whose RMS level is
+  at least 0.01 (about −40 dBFS) opens it, and it stays open 5 frames (300 ms) after the last loud one, so the ends of
+  words go too. Only frames while the gate is open and the person isn't muted are encoded, with WebCodecs'
+  `AudioEncoder`: Opus, mono, a constant 20 kbit/s, 60 ms frames, which makes packets of 150 bytes. Each is sent as
+  one binary WebSocket message, nothing more. With the WebSocket's header and mask that is 158 bytes every 60 ms, about
+  21 kbit/s; even with TCP, IP and TLS headers on each packet it stays under 30 kbit/s, inside R62's 32 kbit/s.
+  Long frames were chosen over Opus's usual 20 ms because each packet's headers cost the same, and three times fewer
+  packets keep the total under the limit.
+- **Hearing.** One `AudioDecoder` per speaker; each decoded frame is played as an audio buffer, back to back, 120 ms
+  behind the audio clock, through a gain node set to the room volume divided by 100 (R58), to the speakers. When more
+  than a second piles up, the backlog is dropped, so the voice stays live. The server never sends a page its own
+  voice, so a page can't play it back (R56).
+- **Browsers.** Room voice needs `getUserMedia`, an audio worklet and WebCodecs' Opus encoder and decoder. A browser
+  without them gets the same alert as a refusal, which says the browser can't send voice: R55 gives no seat without
+  the microphone, and such a browser couldn't send its voice anyway.
+- **One session for the table's pages.** The voice lives outside the pages, in one object for the browser tab. Pages
+  now move with `history.pushState` instead of loading again, so the microphone, the connection and the sound that
+  the click started go on from the private table's page to the table page (R56, R60); the browser's back and forward
+  buttons work as before. When the person goes to a page that isn't one of that table's, the voice stops: the
+  microphone is released and the connection closed.
+- **Muting and the volume** are kept per table in `sessionStorage` (`guandan.voice.<tableId>`), so they carry over to
+  the table page and also hold after a reload in that tab (R60). A new seat (Create or Join) starts with the
+  microphone on and the volume at 100 (R56, R58). Mute disables the microphone's track and sends nothing.
+- **After a reload** a seated person's page opens the microphone again by itself. The browser usually doesn't ask
+  again for a site it allowed; the sound starts at the person's next click or key, because browsers don't play sound
+  before one. When the microphone is refused then, the page shows the alert of R55 with a button "Try again"; the
+  person keeps the seat they already have.
+- **The server can't check a microphone.** R55 is kept by the pages: "Create private table" and "Join" ask for the
+  microphone first and make no call when it is refused. The interface of section 4.4 stays as it was, so outside
+  programs and tests can still join through it (R61).
+- **Where the controls sit.** On the private table's page under the seats and buttons; on the table page in a row
+  below the region "your hand", so no part that R25 and R27 place moves.
+- **A group 2 page test changed.** The test of the home page's "Create private table" expected the body
+  `{"private":true}`; with R54 the box is checked at first, so the test now unchecks "Room voice" and expects
+  `{"private":true,"roomVoice":false}`.

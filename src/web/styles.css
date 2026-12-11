@@ -482,6 +482,66 @@ button {
   cursor: not-allowed;
 }
 
+/* Room voice (R54 to R58). Below the hand, so it moves nothing on the table page (R27). */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.voice-bar {
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.lobby .voice-bar {
+  justify-content: flex-start;
+}
+
+.voice-bar .mute {
+  padding: 6px 16px;
+  border-radius: 8px;
+  border: 1px solid #ffe08a;
+  background: transparent;
+  color: #ffe08a;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voice-bar .mute[aria-pressed="true"] {
+  background: #b3261e;
+  border-color: #b3261e;
+  color: #fff;
+}
+
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.volume input {
+  width: 140px;
+}
+
+.voice-alert {
+  flex-basis: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #b3261e;
+  color: #fff;
+}
+
+.voice-alert .link-button {
+  color: #fff;
+}
+
 /* Phones: the page uses the whole width (R25). */
 @media (max-width: 600px) {
   .table-page {

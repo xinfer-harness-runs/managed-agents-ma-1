@@ -4,6 +4,8 @@ import { t, type Key } from "./lib/i18n.js";
 import { api, clearAuth, getAuth } from "./lib/auth.js";
 import { errorKey } from "./lib/errors.js";
 import { nav } from "./lib/nav.js";
+import { voice } from "./lib/voice.js";
+import { MicAlert, micProblemKey } from "./VoiceControls.js";
 
 interface Invitation {
   tableId: string;
@@ -38,6 +40,8 @@ export function Home() {
   const [invitations, setInvitations] = useState<Invitation[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Key | null>(null);
+  const [roomVoice, setRoomVoice] = useState(true);
+  const [micProblem, setMicProblem] = useState<Key | null>(null);
 
   useEffect(() => {
     if (!auth) return;
@@ -62,11 +66,16 @@ export function Home() {
 
   if (!auth) return <SignedOut />;
 
-  async function start(path: string, body: unknown, to: (data: { tableId: string; seatToken: string }) => string) {
+  type Created = { tableId: string; seatToken: string };
+  async function start(path: string, body: unknown, to: (data: Created) => string, created?: (data: Created) => void) {
     setBusy(true);
     setError(null);
     const r = await api("POST", path, body);
-    if (r.status === 201) return nav.go(to(r.data));
+    if (r.status === 201) {
+      created?.(r.data);
+      return nav.go(to(r.data));
+    }
+    voice.release();
     if (r.status === 401) return setAuthState(null);
     setError(r.status === 0 ? "startFailed" : errorKey(r) === "errGeneric" ? "startFailed" : errorKey(r));
     setBusy(false);
@@ -75,6 +84,18 @@ export function Home() {
   const playUrl = (d: { tableId: string; seatToken: string }) =>
     "/play/" + encodeURIComponent(d.tableId) + "?token=" + encodeURIComponent(d.seatToken);
   const lobbyUrl = (d: { tableId: string }) => "/tables/" + encodeURIComponent(d.tableId);
+
+  /** R55: with room voice, the microphone first; a refusal makes no table. */
+  async function createPrivate() {
+    setMicProblem(null);
+    if (roomVoice) {
+      const mic = await voice.prepare();
+      if (mic !== "ok") return setMicProblem(micProblemKey(mic));
+    }
+    await start("/api/tables", { private: true, roomVoice }, lobbyUrl, (d) => {
+      if (roomVoice) void voice.attach(d.tableId, d.seatToken, { fresh: true });
+    });
+  }
 
   function signOut() {
     clearAuth();
@@ -98,10 +119,15 @@ export function Home() {
         <button type="button" disabled={busy} onClick={() => start("/api/bot-tables", {}, playUrl)}>
           {t(lang, "startTable")}
         </button>
-        <button type="button" disabled={busy} onClick={() => start("/api/tables", { private: true }, lobbyUrl)}>
+        <button type="button" disabled={busy} onClick={createPrivate}>
           {t(lang, "createPrivate")}
         </button>
+        <label className="check">
+          <input type="checkbox" checked={roomVoice} onChange={(e) => setRoomVoice(e.target.checked)} />
+          {t(lang, "roomVoice")}
+        </label>
       </div>
+      {micProblem && <MicAlert problem={micProblem} />}
       {busy && <p>{t(lang, "starting")}</p>}
       {error && <p className="error">{t(lang, error)}</p>}
       <section className="invitations">

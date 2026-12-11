@@ -92,6 +92,12 @@ const EN = {
   waitingForCreator: "Waiting for the creator to start the match.",
   matchStarted: "The match has started.",
   goToTable: "Go to the table",
+  roomVoice: "Room voice",
+  mute: "Mute",
+  roomVolume: "Room volume",
+  micNeeded: "Room voice needs the microphone. Allow the microphone for this site, then try again.",
+  micUnsupported: "Room voice needs the microphone, and this browser can't send voice. Use a recent Chrome, Edge, Firefox or Safari.",
+  tryAgain: "Try again",
 };
 
 export type Key = keyof typeof EN;
@@ -186,6 +192,12 @@ const ZH: Record<Key, string> = {
   waitingForCreator: "等待创建者开始比赛。",
   matchStarted: "比赛已经开始。",
   goToTable: "进入牌桌",
+  roomVoice: "房间语音",
+  mute: "静音",
+  roomVolume: "房间音量",
+  micNeeded: "房间语音需要麦克风。请允许本网站使用麦克风，然后再试一次。",
+  micUnsupported: "房间语音需要麦克风，但这个浏览器无法发送语音。请使用新版 Chrome、Edge、Firefox 或 Safari。",
+  tryAgain: "再试一次",
 };
 
 export function t(lang: Lang, key: Key): string {

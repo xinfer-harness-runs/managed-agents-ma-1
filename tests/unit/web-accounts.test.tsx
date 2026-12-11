@@ -253,10 +253,12 @@ describe("the home page (R31, R44)", () => {
     cleanup();
     show("/");
     await settle();
+    // Room voice is on unless unchecked (R54); without it, no microphone is asked for.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Room voice" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create private table" })));
     await settle();
     expect(go).toHaveBeenCalledWith("/tables/t2");
-    expect(calls.find((c) => c.key === "POST /api/tables")!.body).toEqual({ private: true });
+    expect(calls.find((c) => c.key === "POST /api/tables")!.body).toEqual({ private: true, roomVoice: false });
   });
 
   it("signs out, and forgets a sign-in the server no longer accepts", async () => {
