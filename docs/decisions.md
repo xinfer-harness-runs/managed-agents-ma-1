@@ -182,3 +182,19 @@ Decisions made while building, newest last. For each: the date, the decision, an
   `anthropic-version: 2023-06-01`. The system prompt explains the rules in short; the user message gives the hand,
   the trick, the cards left and, in the play phase, up to 40 legal answers as JSON. The first JSON object with a
   `type` in the answer's text is the move. Without `ANTHROPIC_API_KEY` each call fails, so the fallback plays.
+
+## 2026-12-11: Group 2, restarts and connections
+
+- **Starting again.** Before it listens, the server takes up every live table from Postgres: bots and AI players sit
+  down again and act on the state, and every table with a seat to wait on gets a full turn from that moment, also a
+  table that was waiting for a leader whose time had run out (its `timeout` is cleared, and the clock runs out again
+  after a full turn). `/health` answers `200` only after that, so every table goes on at once (R46).
+- **SIGTERM** (and SIGINT): `/health` answers `503` from that moment, new seat connections are refused, open ones are
+  closed with code `1012` ("service restart") so pages reconnect, the work under way on each table finishes and is
+  saved, and after one more second of `503` the server stops listening, closes its Postgres pool and exits with 0. A
+  timer ends the process after 9 seconds whatever happens.
+- **Pings (R48).** A ping on every seat connection every 15 seconds; a connection from which nothing (no pong, no
+  message) was heard for 60 seconds is ended. A connection with more than 4 MB waiting to be sent is ended too. Sends
+  never wait for a connection, so a seat that stops reading holds up nothing.
+- **Restart tests** run the server in its own process from the TypeScript sources through `tsx` (a dev dependency),
+  and kill it with SIGKILL or stop it with SIGTERM.

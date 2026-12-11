@@ -44,13 +44,26 @@ export interface ServerOptions {
   aiModel?: string;
   /** `ANTHROPIC_API_KEY`, for the adapter for Anthropic's Messages API. */
   anthropicApiKey?: string;
+  pingIntervalMs?: number;
+  deadAfterMs?: number;
 }
 
 export interface RunningServer {
   url: string;
   port: number;
+  /** Stops at once. */
   close(): Promise<void>;
+  /** Stops as on SIGTERM: answers 503 at /health, closes the seat connections, finishes the work under way. */
+  drain(): Promise<void>;
 }
+
+/** R48: a ping on each seat connection at least every 30 seconds; one that answers none for 60 seconds is closed. */
+export const PING_INTERVAL_MS = 15_000;
+export const DEAD_AFTER_MS = 60_000;
+/** A connection that stops reading is closed once this much waits to be sent to it, so it holds up nothing. */
+const MAX_BUFFERED = 4 * 1024 * 1024;
+/** On SIGTERM, how long /health answers 503 before the server stops listening. */
+const DRAIN_GRACE_MS = 1000;
 
 
 const TYPES: Record<string, string> = {
@@ -212,7 +225,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     const method = req.method ?? "GET";
-    if (path === "/health" && method === "GET") return sendJson(res, 200, { ok: true });
+    if (path === "/health" && method === "GET") {
+      return draining ? sendJson(res, 503, { ok: false, error: "stopping" }) : sendJson(res, 200, { ok: true });
+    }
 
     if (path.startsWith("/test/")) {
       if (!opts.testMode) return sendJson(res, 404, { error: "notFound" });
@@ -264,20 +279,35 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const wss = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (url.pathname !== "/ws") return socket.destroy();
+    if (url.pathname !== "/ws" || draining) return socket.destroy();
     wss.handleUpgrade(req, socket, head, (ws) => onSeatSocket(ws, url.searchParams.get("token") ?? ""));
   });
 
+  const lastHeard = new WeakMap<WebSocket, number>();
+  const pinger = setInterval(() => {
+    const now = Date.now();
+    for (const ws of wss.clients) {
+      if (now - (lastHeard.get(ws) ?? now) > (opts.deadAfterMs ?? DEAD_AFTER_MS)) ws.terminate();
+      else ws.ping();
+    }
+  }, opts.pingIntervalMs ?? PING_INTERVAL_MS);
+
   function onSeatSocket(ws: WebSocket, token: string) {
+    const heard = () => lastHeard.set(ws, Date.now());
+    heard();
+    ws.on("pong", heard);
     const conn: Conn = {
       send: (text) => {
-        if (ws.readyState === ws.OPEN) ws.send(text);
+        if (ws.readyState !== ws.OPEN) return;
+        if (ws.bufferedAmount > MAX_BUFFERED) return ws.terminate();
+        ws.send(text);
       },
       close: (code, reason) => ws.close(code, reason),
     };
     // Messages that come before the seat is known wait for it.
     let ready: Promise<boolean> = tables.connect(token, conn);
     ws.on("message", (data) => {
+      heard();
       ready = ready.then(async (ok) => {
         if (ok) await tables.receive(conn, String(data));
         return ok;
@@ -289,19 +319,33 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   }
 
+  let draining = false;
+  await tables.resume();
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   const port = (server.address() as AddressInfo).port;
+  const close = async () => {
+    clearInterval(pinger);
+    await new Promise<void>((resolve) => {
+      tables.close();
+      for (const ws of wss.clients) ws.terminate();
+      server.closeAllConnections();
+      server.close(() => resolve());
+    });
+    await tables.idle();
+    if (store instanceof PgStore) await store.close();
+  };
   return {
     url: "http://localhost:" + port,
     port,
-    close: async () => {
-      await new Promise<void>((resolve) => {
-        tables.close();
-        for (const ws of wss.clients) ws.terminate();
-        server.closeAllConnections();
-        server.close(() => resolve());
-      });
-      if (store instanceof PgStore) await store.close();
+    close,
+    drain: async () => {
+      draining = true;
+      // Pages reconnect by themselves (R46); 1012 says the server restarts.
+      for (const ws of wss.clients) ws.close(1012, "restarting");
+      tables.close();
+      await tables.idle();
+      await new Promise((r) => setTimeout(r, DRAIN_GRACE_MS));
+      await close();
     },
   };
 }

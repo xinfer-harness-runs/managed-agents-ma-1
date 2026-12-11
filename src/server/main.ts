@@ -22,6 +22,19 @@ const server = await startServer({
 });
 console.log("Guandan server on port " + server.port);
 
-const stop = () => server.close().then(() => process.exit(0));
+let stopping = false;
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  // R46: stop within 10 seconds, whatever happens.
+  setTimeout(() => process.exit(0), 9000).unref();
+  server.drain().then(
+    () => process.exit(0),
+    (err) => {
+      console.error(err);
+      process.exit(1);
+    },
+  );
+};
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

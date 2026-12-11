@@ -348,6 +348,26 @@ export class TableService {
     await this.changed(rt);
   }
 
+  /**
+   * Takes up the live tables after a start, so tables with bots, AI players or a running clock go on by themselves.
+   * The seat whose turn it was gets a full turn, counted from now (R46).
+   */
+  async resume() {
+    const now = Date.now();
+    for (const rec of await this.store.live()) {
+      if (this.runtimes.has(rec.id)) continue;
+      rec.clockKey = clockKey(rec.game);
+      rec.deadline = rec.clockKey === null ? null : now + rec.settings.clockSeconds * 1000;
+      if (rec.timeout?.action === "wait") rec.timeout = null;
+      this.schedule(this.newRuntime(rec));
+    }
+  }
+
+  /** Waits until no table has work running. */
+  async idle() {
+    await Promise.all([...this.runtimes.values()].map((rt) => rt.queue));
+  }
+
   close() {
     for (const rt of this.runtimes.values()) {
       clearTimeout(rt.clockTimer);
