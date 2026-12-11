@@ -228,3 +228,17 @@ describe("emails and their limits across copies (R69, R71)", () => {
     expect(await emails(b.url, guest.email)).toHaveLength(17);
   });
 });
+
+describe("copies that start together (R73)", () => {
+  it("set an empty database up once, and every copy becomes ready", async () => {
+    const db = await freshDatabaseUrl();
+    const copies = await Promise.all(["w", "x", "y", "z"].map((n) => copy(n, db)));
+    try {
+      for (const c of copies) expect((await fetch(c.url + "/health")).status).toBe(200);
+      const t = await createTable(copies[3].url, { seats: ["open", "bot", "bot", "bot"] });
+      expect(["w", "x", "y", "z"]).toContain(await where(copies[0].url, t.tableId));
+    } finally {
+      await Promise.all(copies.map((c) => c.close()));
+    }
+  });
+});

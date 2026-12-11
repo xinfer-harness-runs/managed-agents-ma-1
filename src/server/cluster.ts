@@ -23,6 +23,8 @@ export const BEAT_MS = 1000;
  */
 export class Cluster {
   stopping = false;
+  /** False until the copy serves requests: until then its heartbeat says it takes no new tables. */
+  ready = false;
   private timer: NodeJS.Timeout | null = null;
   private ticking: Promise<void> | null = null;
   /** Tables this copy sent to each copy that its heartbeat may not count yet (R64). */
@@ -71,7 +73,7 @@ export class Cluster {
       cpu,
       memory,
       tables: this.tables.count(),
-      stopping: this.stopping,
+      stopping: this.stopping || !this.ready,
     });
   }
 

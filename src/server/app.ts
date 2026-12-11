@@ -525,6 +525,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     throw err;
   }
   ready = true;
+  cluster.ready = true;
+  await cluster.beat();
   const close = async () => {
     cluster!.stop();
     clearInterval(pinger);

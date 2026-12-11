@@ -12,7 +12,7 @@ const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "up
 
 /**
  * Passes an HTTP request on to another copy and its answer back. False, with nothing sent, when that copy can't be
- * reached.
+ * reached or says it is stopping.
  */
 export function forwardRequest(req: http.IncomingMessage, res: http.ServerResponse, address: string, body: Buffer): Promise<boolean> {
   const target = new URL(address);
@@ -26,6 +26,10 @@ export function forwardRequest(req: http.IncomingMessage, res: http.ServerRespon
       { host: target.hostname, port: Number(target.port), method: req.method, path: req.url, headers, agent: false },
       (up) => {
         answered = true;
+        if (up.statusCode === 503 && up.headers["x-guandan-stopping"]) {
+          up.resume();
+          return resolve(false);
+        }
         const back: http.OutgoingHttpHeaders = {};
         for (const [k, v] of Object.entries(up.headers)) if (!HOP_BY_HOP.has(k)) back[k] = v;
         res.writeHead(up.statusCode ?? 502, back);
