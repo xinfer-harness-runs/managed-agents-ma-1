@@ -1,0 +1,66 @@
+# The whole platform with one command: `docker compose up` serves it at http://localhost:8080 (R51).
+# `docker compose up --scale server=<n>` runs n copies of the server; the proxy finds them through Docker's DNS.
+# Settings come from the environment or a .env file next to this one; every one has a default.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: guandan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-guandan}
+      POSTGRES_DB: guandan
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guandan -d guandan"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgresql://guandan:${POSTGRES_PASSWORD:-guandan}@db:5432/guandan
+      AI_MODEL: ${AI_MODEL:-fake}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
+      SMTP_URL: ${SMTP_URL:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+    expose:
+      - "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    # A copy hands its tables over on SIGTERM and stops within 10 seconds.
+    stop_grace_period: 15s
+
+  proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/proxy/main.js"]
+    environment:
+      PORT: "8080"
+      UPSTREAMS: dns:server:3000
+    ports:
+      - "8080:8080"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+volumes:
+  db-data:

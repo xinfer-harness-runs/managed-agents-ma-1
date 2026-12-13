@@ -1,0 +1,632 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  background: #13573a;
+  color: #f4f4ef;
+  -webkit-text-size-adjust: 100%;
+}
+
+a {
+  color: #ffe08a;
+}
+
+button {
+  font: inherit;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.lang-button {
+  position: fixed;
+  top: 6px;
+  right: 6px;
+  z-index: 20;
+  height: 32px;
+  min-width: 64px;
+  padding: 0 10px;
+  border-radius: 16px;
+  border: 1px solid #ffe08a;
+  background: #0d3f2a;
+  color: #ffe08a;
+  cursor: pointer;
+}
+
+.page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 48px 16px 24px;
+  line-height: 1.5;
+}
+
+.form,
+.home-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 360px;
+}
+
+.form label,
+.home-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form input,
+.home-form input {
+  font: inherit;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #ccc;
+}
+
+.controls button {
+  width: 96px;
+}
+
+.form button,
+.actions button,
+.home-form button,
+.controls button {
+  padding: 8px 18px;
+  border-radius: 8px;
+  border: none;
+  background: #ffe08a;
+  color: #1c1c1c;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.form button:disabled,
+.actions button:disabled,
+.controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.error {
+  color: #ffb4a8;
+}
+
+.note {
+  opacity: 0.85;
+}
+
+.links,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.links a {
+  padding: 6px 14px;
+  border: 1px solid #ffe08a;
+  border-radius: 8px;
+  text-decoration: none;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #ffe08a;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.turnstile {
+  min-height: 65px;
+}
+
+.seat-list {
+  padding-left: 1.5em;
+}
+
+.seat-item.empty,
+.seat-item.bot,
+.seat-item.model {
+  font-style: italic;
+}
+
+.invitations ul {
+  padding-left: 1.2em;
+}
+
+/* The table page. Every part has a fixed size, so nothing moves during a hand (R27). */
+.table-page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 4px;
+}
+
+.topbar {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 84px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 14px;
+}
+
+.brand {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.turn {
+  min-width: 9em;
+}
+
+.turn.mine {
+  color: #ffe08a;
+  font-weight: 700;
+}
+
+.timer {
+  width: 2.5em;
+  height: 28px;
+  line-height: 28px;
+  text-align: center;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.3);
+  font-variant-numeric: tabular-nums;
+}
+
+.levels {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.warning {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  max-width: 90vw;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #b3261e;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, 124px);
+  gap: 4px;
+}
+
+.seat-partner {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.seat-previousOpponent {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.seat-nextOpponent {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.seat-you {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.center {
+  grid-column: 2;
+  grid-row: 2;
+  overflow-y: auto;
+  font-size: 13px;
+  padding: 2px 4px;
+}
+
+.center p {
+  margin: 2px 0;
+}
+
+.tribute-status {
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.seat {
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 2px solid transparent;
+  padding: 3px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.seat.active {
+  border-color: #ffe08a;
+}
+
+.seat-name::first-letter {
+  text-transform: uppercase;
+}
+
+.seat-name {
+  font-size: 13px;
+  height: 17px;
+  line-height: 17px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seat-info {
+  font-size: 12px;
+  height: 17px;
+  line-height: 17px;
+  display: flex;
+  gap: 6px;
+}
+
+.place {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #ffe08a;
+  color: #1c1c1c;
+  font-weight: 700;
+}
+
+.seat-play {
+  height: 74px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.pass {
+  font-size: 14px;
+  line-height: 42px;
+  opacity: 0.85;
+}
+
+.table-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.played {
+  position: relative;
+  display: inline-block;
+  width: 98px;
+  height: 70px;
+}
+
+.table-card .played {
+  width: 30px;
+  height: 42px;
+}
+
+.pcard {
+  position: absolute;
+  width: 30px;
+  height: 42px;
+  border-radius: 4px;
+  background: #fff;
+  border: 1px solid #999;
+  box-shadow: -1px 0 2px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.face {
+  position: absolute;
+  inset: 0;
+  display: block;
+  font-weight: 700;
+}
+
+.face.red {
+  color: #c4161c;
+}
+
+.face.black {
+  color: #111;
+}
+
+.corner {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  font-size: 11px;
+}
+
+.corner .rank {
+  letter-spacing: -1px;
+}
+
+.pip {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.joker .star {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.joker-word {
+  position: absolute;
+  top: 12px;
+  left: 2px;
+  display: flex;
+  flex-direction: column;
+  font-size: 6px;
+  line-height: 1;
+}
+
+.controls {
+  height: 52px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
+.hand {
+  height: 140px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.card {
+  position: relative;
+  width: 44px;
+  height: 62px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid #888;
+  background: #fff;
+  cursor: pointer;
+}
+
+.card .corner {
+  font-size: 15px;
+}
+
+.card .pip {
+  font-size: 20px;
+}
+
+.card .joker .star {
+  font-size: 15px;
+}
+
+.card .joker-word {
+  top: 17px;
+  font-size: 8px;
+}
+
+.card.selected {
+  background: #ffe9a8;
+  border: 2px solid #d68a00;
+  box-shadow: 0 0 0 2px #d68a00;
+}
+
+.card.received {
+  border: 2px dashed #1f6feb;
+}
+
+.card.received::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #1f6feb;
+}
+
+.card:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Room voice (R54 to R58). Below the hand, so it moves nothing on the table page (R27). */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.voice-bar {
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.lobby .voice-bar {
+  justify-content: flex-start;
+}
+
+.voice-bar .mute {
+  padding: 6px 16px;
+  border-radius: 8px;
+  border: 1px solid #ffe08a;
+  background: transparent;
+  color: #ffe08a;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voice-bar .mute[aria-pressed="true"] {
+  background: #b3261e;
+  border-color: #b3261e;
+  color: #fff;
+}
+
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.volume input {
+  width: 140px;
+}
+
+.voice-alert {
+  flex-basis: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #b3261e;
+  color: #fff;
+}
+
+.voice-alert .link-button {
+  color: #fff;
+}
+
+/* Phones: the page uses the whole width (R25). */
+@media (max-width: 600px) {
+  .table-page {
+    padding: 4px;
+  }
+
+  .topbar {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: 20px 20px;
+    column-gap: 6px;
+    row-gap: 2px;
+    align-items: center;
+    font-size: 12px;
+  }
+
+  .brand {
+    display: none;
+  }
+
+  .timer {
+    grid-row: 1 / span 2;
+    grid-column: 1;
+    height: 26px;
+    line-height: 26px;
+  }
+
+  .turn {
+    grid-row: 1;
+    grid-column: 2;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .levels {
+    grid-row: 2;
+    grid-column: 2;
+  }
+
+  .board {
+    grid-template-rows: repeat(3, 128px);
+  }
+
+  .center {
+    font-size: 10px;
+    line-height: 1.3;
+    padding: 0 2px;
+  }
+
+  .tribute-status {
+    padding: 2px 3px;
+  }
+
+  .seat-name {
+    font-size: 12px;
+  }
+
+  .hand {
+    height: 162px;
+    gap: 8px;
+    padding: 4px 1px;
+  }
+
+  .card {
+    width: 30px;
+    height: 46px;
+  }
+
+  .card .corner {
+    font-size: 12px;
+    left: 1px;
+  }
+
+  .card .pip {
+    font-size: 14px;
+  }
+
+  .card .joker .star {
+    font-size: 11px;
+  }
+
+  .card .joker-word {
+    top: 13px;
+    font-size: 6px;
+    left: 1px;
+  }
+}
